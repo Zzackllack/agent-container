@@ -128,6 +128,15 @@ use a separate Compose project and an unused loopback port so existing workspace
 volumes and services are unaffected. Remove only disposable test resources;
 `docker compose down -v` deletes that project's persistent data.
 
+When you are done building and testing, clean up the artifacts you created —
+the image is multi-gigabyte and the BuildKit cache can reach tens of GB on
+the host NVMe, so neither is worth keeping for a faster rebuild. Remove the
+`:check` tags you created, prune dangling images, and prune all build cache;
+see [Docker builds: clean up after yourself](../AGENTS.md#docker-builds-clean-up-after-yourself)
+in `AGENTS.md` for the exact commands and scope limits (never prune the
+persistent workspace's volumes or pre-existing resources). Confirm with
+`docker system df` that nothing remains.
+
 CLI startup, provider discovery, and a model catalog do not prove authenticated
 agent tasks. Local browser checks do not prove native-client compatibility or
 remote reachability. Record what was tested and any remaining limitations; do

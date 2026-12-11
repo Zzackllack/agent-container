@@ -10,6 +10,36 @@ configuration dashboard. Keep it portable across unrelated Docker hosts.
 - Compose: `docker compose config --quiet` and the Sysbox override equivalent.
 - Finish with `git diff --check`. Use the [verification guide](docs/development.md#verification)
   for image, installer, architecture, mount, and nested-Docker changes.
+- After any Docker/BuildKit build or test container you start, clean up before
+  handoff (see below). Do not leave the image or its build cache behind.
+
+## Docker builds: clean up after yourself
+
+This image is multi-gigabyte — a single `agent-container:check` build is ~6GB,
+and local Docker state measured 41GB on disk (35GB of images, ~11.7GB of
+reclaimable BuildKit cache) on 2026-12-11. The host NVMe is valuable and
+finite; a warm build cache is not worth gigabytes of it. Rebuilding from
+scratch is the accepted cost — do not preserve cache just to make the next
+build faster, and do not leave test artifacts behind "in case" they are
+needed again.
+
+Before handing work back, remove everything your run created:
+
+```sh
+docker rm -f <test containers you created that did not use --rm>
+docker image rm agent-container:check agent-container-dashboard:check # only tags you created
+docker image prune -f        # dangling images from your builds
+docker builder prune -a -f   # all build cache, not just unused layers
+docker system df             # verify nothing of yours remains; report it if you could not clean it
+```
+
+Still fine to iterate with the image/cache *within* a task — clean up once,
+at the end. Scope the removal to your own resources: never prune volumes,
+containers, or images that pre-date your run or belong to the persistent
+workspace, and never `docker compose down -v` against a real project. The
+build cache is the exception — it is ephemeral and rebuildable, so prune it
+all. If a prune command fails or would touch someone else's running work,
+say so in the handoff instead of silently leaving gigabytes behind.
 
 ## Constraints
 
