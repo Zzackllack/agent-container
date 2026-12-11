@@ -1,0 +1,433 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Files } from "./files.js";
+import { createApp } from "./app.js";
+import { SyncService, parseHostsYml, parseRepoUrl } from "./sync.js";
+import type { Settings } from "./config.js";
+
+const TOKEN = "gho_testtoken1234567890";
+const sha = (v: string) => createHash("sha256").update(v).digest("hex");
+
+function repoFiles(overrides: Record<string, string> = {}): Record<string, string> {
+  return {
+    "codex/AGENTS.md": "# Codex rules\n",
+    "codex/config.toml": "model = \"gpt-test\"\n",
+    "opencode/AGENTS.md": "# OpenCode rules\n",
+    "opencode/opencode.jsonc": "{\n  // comment\n  \"theme\": \"dark\"\n}\n",
+    ...overrides,
+  };
+}
+
+interface FakeGitHub {
+  fetch: typeof fetch;
+  files: Record<string, string>;
+  rawCalls: number;
+  authHeaders: (string | null)[];
+  treeStatus: number;
+}
+
+function fakeGitHub(initial: Record<string, string>): FakeGitHub {
+  const fake = {
+    files: { ...initial },
+    rawCalls: 0,
+    authHeaders: [] as (string | null)[],
+    treeStatus: 200,
+    fetch: (async (input: unknown, init?: { headers?: Record<string, string> }) => {
+      const url = String(input);
+      fake.authHeaders.push(init?.headers?.Authorization ?? null);
+      if (url.includes("/git/trees/")) {
+        if (fake.treeStatus !== 200)
+          return new Response(JSON.stringify({ message: "Not Found" }), {
+            status: fake.treeStatus,
+            headers: { "content-type": "application/json" },
+          });
+        return new Response(
+          JSON.stringify({
+            truncated: false,
+            tree: Object.entries(fake.files).map(([path, content]) => ({
+              path,
+              type: "blob",
+              sha: sha(content),
+            })),
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      const marker = "/contents/";
+      const start = url.indexOf(marker);
+      if (start >= 0) {
+        fake.rawCalls++;
+        const rawPath = url.slice(start + marker.length).split("?")[0];
+        const path = rawPath.split("/").map(decodeURIComponent).join("/");
+        const content = fake.files[path];
+        if (content === undefined)
+          return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+        return new Response(content, { headers: { "content-type": "text/plain" } });
+      }
+      return new Response("unexpected url", { status: 500 });
+    }) as unknown as typeof fetch,
+  };
+  return fake;
+}
+
+async function fixture(withGhLogin = true) {
+  const root = await mkdtemp(join(tmpdir(), "agent-dashboard-sync-"));
+  const config: Settings = {
+    home: join(root, "home"),
+    workspace: join(root, "workspace"),
+    state: join(root, "state"),
+    t3Internal: "http://127.0.0.1:1",
+    t3Public: "http://localhost:3773",
+    versions: join(root, "versions"),
+  };
+  await Promise.all([
+    mkdir(join(config.home, ".codex"), { recursive: true }),
+    mkdir(join(config.home, ".config/opencode"), { recursive: true }),
+    mkdir(join(config.home, ".config/gh"), { recursive: true }),
+    mkdir(config.workspace, { recursive: true }),
+    mkdir(config.state, { recursive: true }),
+  ]);
+  if (withGhLogin) {
+    await writeFile(
+      join(config.home, ".config/gh/hosts.yml"),
+      `github.com:\n  user: octocat\n  oauth_token: ${TOKEN}\n  git_protocol: https\n`,
+      { mode: 0o600 },
+    );
+  }
+  const gh = fakeGitHub(repoFiles());
+  const files = new Files(config);
+  const sync = new SyncService(config, files, gh.fetch);
+  return {
+    config,
+    root,
+    gh,
+    files,
+    sync,
+    cleanup: () => rm(root, { recursive: true, force: true }),
+  };
+}
+
+async function configure(sync: SyncService, files: Record<string, boolean> = {}) {
+  return sync.saveSettings({
+    repoUrl: "https://github.com/octocat/agent-config.git",
+    branch: "main",
+    intervalMinutes: 10,
+    enabled: true,
+    files,
+  });
+}
+
+test("repo URL and hosts.yml parsing are strict", () => {
+  assert.deepEqual(parseRepoUrl("https://github.com/octocat/agent-config"), {
+    host: "github.com",
+    owner: "octocat",
+    repo: "agent-config",
+  });
+  assert.equal(parseRepoUrl("git@github.com:octocat/agent-config.git").repo, "agent-config");
+  assert.equal(parseRepoUrl("https://ghe.example.com/team/cfg").host, "ghe.example.com");
+  for (const bad of [
+    "http://github.com/octocat/agent-config",
+    "https://user:pass@github.com/octocat/agent-config",
+    "https://github.com/octocat/agent-config?x=1",
+    "https://github.com/octocat",
+    "https://github.com/a/b/c",
+    "https://localhost/octocat/agent-config",
+    "https://127.0.0.1/octocat/agent-config",
+    "https://192.168.1.5/octocat/agent-config",
+    "",
+  ]) {
+    assert.throws(() => parseRepoUrl(bad), /Invalid repository URL/, bad);
+  }
+  const parsed = parseHostsYml(
+    `example.com:\n  oauth_token: example-token\n"quoted.example.com":\n  user: q\n  oauth_token: "quoted-token"\ngithub.com:\n  user: octocat\n  oauth_token: ${TOKEN}\n`,
+    "github.com",
+  );
+  assert.equal(parsed?.token, TOKEN);
+  assert.equal(parsed?.user, "octocat");
+  assert.equal(parseHostsYml("github.com:\n  user: x\n", "github.com"), null);
+});
+
+test("first sync creates missing globals, sends gh token, never exposes it", async () => {
+  const f = await fixture();
+  try {
+    await configure(f.sync);
+    const status = await f.sync.runOnce();
+    assert.equal(status.lastRun?.ok, true, status.lastRun?.message);
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# Codex rules\n",
+    );
+    assert.equal(
+      await readFile(join(f.config.home, ".config/opencode/opencode.jsonc"), "utf8"),
+      repoFiles()["opencode/opencode.jsonc"],
+    );
+    assert.ok(f.gh.authHeaders.length > 0);
+    assert.ok(f.gh.authHeaders.every((h) => h === `Bearer ${TOKEN}`));
+    assert.ok(!JSON.stringify(status).includes(TOKEN));
+    assert.equal(status.ghLogin.present, true);
+    assert.equal(status.ghLogin.user, "octocat");
+    assert.equal(
+      status.files.find((x) => x.key === "codex:override")?.status,
+      "remote-missing",
+    );
+    const rawAfterFirst = f.gh.rawCalls;
+    const again = await f.sync.runOnce();
+    assert.equal(again.lastRun?.ok, true);
+    assert.equal(f.gh.rawCalls, rawAfterFirst, "unchanged remote files are not re-downloaded");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("local edits pause as conflicts; keep-local rebaselines; later remote fast-forwards", async () => {
+  const f = await fixture();
+  try {
+    await configure(f.sync);
+    await f.sync.runOnce();
+    const doc = await f.files.read("codex:instructions");
+    await f.files.save(doc.id, "# My local edit\n", doc.revision);
+
+    let status = await f.sync.runOnce();
+    const conflicted = status.files.find((x) => x.key === "codex:instructions");
+    assert.equal(conflicted?.status, "conflict");
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# My local edit\n",
+    );
+
+    // Remote also changes while conflicted: still paused, still untouched.
+    f.gh.files["codex/AGENTS.md"] = "# Remote v2\n";
+    status = await f.sync.runOnce();
+    assert.equal(
+      status.files.find((x) => x.key === "codex:instructions")?.status,
+      "conflict",
+    );
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# My local edit\n",
+    );
+
+    status = await f.sync.resolve("codex:instructions", "keep-local");
+    assert.equal(
+      status.files.find((x) => x.key === "codex:instructions")?.status,
+      "synced",
+    );
+
+    f.gh.files["codex/AGENTS.md"] = "# Remote v3\n";
+    status = await f.sync.runOnce();
+    assert.equal(status.lastRun?.ok, true, status.lastRun?.message);
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# Remote v3\n",
+    );
+    const history = await f.files.history("codex:instructions");
+    assert.ok(history.length >= 1, "replaced local edit was backed up");
+    assert.equal(await f.files.backup("codex:instructions", history[0].id), "# My local edit\n");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("first sync against a differing local file conflicts; overwrite resolve backs up", async () => {
+  const f = await fixture();
+  try {
+    await writeFile(join(f.config.home, ".codex/AGENTS.md"), "# Pre-existing\n");
+    await configure(f.sync);
+    let status = await f.sync.runOnce();
+    assert.equal(
+      status.files.find((x) => x.key === "codex:instructions")?.status,
+      "conflict",
+    );
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# Pre-existing\n",
+    );
+    status = await f.sync.resolve("codex:instructions", "overwrite");
+    assert.equal(
+      status.files.find((x) => x.key === "codex:instructions")?.status,
+      "synced",
+    );
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# Codex rules\n",
+    );
+    const history = await f.files.history("codex:instructions");
+    assert.equal(history.length, 1);
+    assert.equal(await f.files.backup("codex:instructions", history[0].id), "# Pre-existing\n");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("upstream 404 surfaces a gh-login hint, leaks no token, changes nothing", async () => {
+  const f = await fixture();
+  try {
+    f.gh.treeStatus = 404;
+    await configure(f.sync);
+    const status = await f.sync.runOnce();
+    assert.equal(status.lastRun?.ok, false);
+    assert.match(status.lastRun?.message ?? "", /gh login has access/);
+    assert.ok(!(status.lastRun?.message ?? "").includes(TOKEN));
+    assert.ok(!JSON.stringify(status).includes(TOKEN));
+    await assert.rejects(
+      readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      /ENOENT/,
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("disabled files are not pulled; anonymous access works without a gh login", async () => {
+  const f = await fixture(false);
+  try {
+    await configure(f.sync, { "codex:config": false });
+    const status = await f.sync.runOnce();
+    assert.equal(status.lastRun?.ok, true, status.lastRun?.message);
+    assert.equal(status.ghLogin.present, false);
+    assert.ok(f.gh.authHeaders.every((h) => h === null));
+    assert.equal(
+      status.files.find((x) => x.key === "codex:config")?.status,
+      "disabled",
+    );
+    await assert.rejects(
+      readFile(join(f.config.home, ".codex/config.toml"), "utf8"),
+      /ENOENT/,
+    );
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# Codex rules\n",
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("non-github hosts require a matching gh login before settings save", async () => {
+  const f = await fixture(false);
+  try {
+    await assert.rejects(
+      f.sync.saveSettings({
+        repoUrl: "https://ghe.example.com/team/cfg",
+        branch: "main",
+        intervalMinutes: 10,
+        enabled: true,
+        files: {},
+      }),
+      /gh auth login --hostname ghe\.example\.com/,
+    );
+    assert.equal((await f.sync.getStatus()).configured, false);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("invalid remote config is rejected per file without applying it", async () => {
+  const f = await fixture();
+  try {
+    f.gh.files["codex/config.toml"] = "this is = not valid toml [\n";
+    await configure(f.sync);
+    const status = await f.sync.runOnce();
+    assert.equal(status.lastRun?.ok, false);
+    const codexConfig = status.files.find((x) => x.key === "codex:config");
+    assert.equal(codexConfig?.status, "error");
+    assert.match(codexConfig?.message ?? "", /Invalid TOML/);
+    await assert.rejects(
+      readFile(join(f.config.home, ".codex/config.toml"), "utf8"),
+      /ENOENT/,
+    );
+    // Other files still applied.
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# Codex rules\n",
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("sync API requires a session and validates settings without exposing the token", async () => {
+  const f = await fixture();
+  try {
+    const app = await createApp(f.config);
+    const json = {
+      "Content-Type": "application/json",
+      "X-Agent-Dashboard": "1",
+    };
+    assert.equal((await app.request("/api/sync")).status, 401);
+    assert.equal(
+      (
+        await app.request("/api/sync/run", {
+          method: "POST",
+          headers: json,
+          body: "{}",
+        })
+      ).status,
+      401,
+    );
+    const password = (
+      await readFile(join(f.config.state, "password"), "utf8")
+    ).trim();
+    const login = await app.request("/api/session", {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ password }),
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get("Set-Cookie")!.split(";")[0];
+    const auth = { ...json, Cookie: cookie };
+
+    // Missing dashboard JSON header on writes is rejected, as for documents.
+    assert.equal(
+      (
+        await app.request("/api/sync", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Cookie: cookie },
+          body: "{}",
+        })
+      ).status,
+      403,
+    );
+
+    const invalid = await app.request("/api/sync", {
+      method: "PUT",
+      headers: auth,
+      body: JSON.stringify({
+        repoUrl: "https://localhost/me/repo",
+        branch: "main",
+        intervalMinutes: 10,
+        enabled: true,
+        files: {},
+      }),
+    });
+    assert.equal(invalid.status, 422);
+    assert.ok(!(await invalid.text()).includes(TOKEN));
+
+    const saved = await app.request("/api/sync", {
+      method: "PUT",
+      headers: auth,
+      body: JSON.stringify({
+        repoUrl: "https://github.com/octocat/agent-config",
+        branch: "main",
+        intervalMinutes: 10,
+        enabled: true,
+        files: {},
+      }),
+    });
+    assert.equal(saved.status, 200);
+    const savedBody = await saved.text();
+    assert.ok(!savedBody.includes(TOKEN));
+    const status = JSON.parse(savedBody) as {
+      configured: boolean;
+      ghLogin: { present: boolean };
+    };
+    assert.equal(status.configured, true);
+    assert.equal(status.ghLogin.present, true);
+  } finally {
+    await f.cleanup();
+  }
+});

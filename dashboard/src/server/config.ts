@@ -8,6 +8,8 @@ export interface Settings {
   t3Public: string;
   publicOrigin?: string;
   versions: string;
+  /** Test/dev only: override the GitHub API base URL. Never set in production Compose. */
+  syncApiBase?: string;
 }
 export function settings(): Settings {
   return {
@@ -20,5 +22,6 @@ export function settings(): Settings {
       ? new URL(process.env.DASHBOARD_PUBLIC_URL).origin
       : undefined,
     versions: resolve(process.env.IMAGE_VERSIONS ?? "/app/versions"),
+    syncApiBase: process.env.SYNC_API_BASE || undefined,
   };
 }

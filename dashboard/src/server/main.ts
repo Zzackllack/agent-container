@@ -5,7 +5,7 @@ import { createApp } from "./app.js";
 import { settings } from "./config.js";
 
 const config = settings();
-const app = await createApp(config);
+const app = await createApp(config, { startSyncPolling: true });
 const client =
   process.env.DASHBOARD_CLIENT ??
   fileURLToPath(new URL("../client/", import.meta.url));

@@ -106,19 +106,60 @@ the image to change a pin, and remember that optional build arguments
 
 Global instructions are local files in the persistent home volume. Use the
 Codex and OpenCode entries to edit each provider's defaults; project rules live
-in the workspace. No separate rules repository or scheduled pull is needed.
-See [agent instructions](instructions.md) for locations and migration from older
-Git-synced setups. Symlinks are shown as linked and cannot be read or edited.
+in the workspace. See [agent instructions](instructions.md) for locations and
+migration from older Git-synced setups. Symlinks are shown as linked and
+cannot be read or edited.
+
+## Repository sync (optional)
+
+The **Repository sync** page can pull the global documents above from a Git
+repository into this workspace. It is off until you save a repository there;
+local editing otherwise works exactly as before. Sync is pull-only and
+fetch-based: the dashboard server calls the GitHub API over HTTPS (no `git`
+binary, no command execution, no redirects followed) and writes only the
+allowlisted global documents — never workspace or project files.
+
+- Repository layout: `codex/AGENTS.md`, `codex/AGENTS.override.md`,
+  `codex/config.toml`, `opencode/AGENTS.md`, and `opencode/opencode.jsonc`
+  (or `opencode.json`). Each file can be excluded individually. Configuration
+  files can contain secrets, so sync them only into a private repository.
+- Access reuses the workspace `gh` login. The server reads the token for the
+  repository host from `~/.config/gh/hosts.yml` in the shared home volume,
+  read-only, and sends it only to that host's GitHub API. The token is never
+  returned to the browser, logged, written back, or sent to any other host.
+  A non-GitHub Enterprise host must already have a matching `gh` login;
+  loopback/private-address hosts and URLs with embedded credentials are
+  rejected. `github.com` also works anonymously for public repositories
+  (lower rate limits). If `gh` kept its token in a keyring instead of
+  `hosts.yml`, the page says so and sync stays off for private repositories.
+- Polling defaults to every 10 minutes (5/10/30/60 or manual in the UI) and
+  can be triggered immediately with **Sync now**. Runs never overlap, a
+  changed tree is downloaded only for files whose blob changed, and every
+  file passes the same 128 KiB limit and TOML/JSONC validation as editor
+  saves. A file replaced by sync keeps the usual private backup.
+- Conflicts never overwrite silently. Sync remembers the local revision it
+  last applied per file: if a file was edited locally since then — or differs
+  on the very first sync — that file pauses as a conflict for you to resolve
+  with **Keep local** (adopt it as the new baseline) or **Overwrite with
+  remote** (previous local copy stays in Version history). A file deleted
+  from the repository is kept locally and reported as missing. Start a fresh
+  agent session after synced instruction changes, as after editor saves.
+- Sync settings and per-file state live in `sync.json` (mode `0600`) in the
+  dashboard state volume; they contain no token. The sync API is behind the
+  same dashboard session and write protections as the document API; error
+  messages are sanitized and never include file contents or credentials.
 
 ## Storage and access
 
 `agent-home` and `agent-workspace` are shared with the workspace service.
-`dashboard-state` persists the password and backups under
-`/var/lib/agent-dashboard`. All three volumes survive recreation; `down -v`
+`dashboard-state` persists the password, backups, and sync settings/state
+(no sync token) under `/var/lib/agent-dashboard`. All three volumes survive recreation; `down -v`
 deletes them. Both services use UID/GID 1000 for application files. Existing
 bind mounts need matching ownership; the dashboard never recursively changes
 ownership. The dashboard runs without root, a Docker socket, or permission to
-execute workspace commands. It has a read-only root filesystem and writable
+execute workspace commands. The one credential it touches is the workspace
+`gh` login token, which repository sync reads server-side only (see above);
+it is never exposed through the API or UI. It has a read-only root filesystem and writable
 data volumes. Its filesystem/API checks do not isolate it from code already
 running as the same user in the shared workspace.
 
@@ -175,7 +216,10 @@ only those resources. It covers login, shared file writes, stale revisions,
 backups, complete container recreation, session persistence, and logout.
 
 Local validation also covers API file boundaries, symlink/credential-path
-rejection, JSONC/TOML syntax, project discovery, and cross-origin writes.
+rejection, JSONC/TOML syntax, project discovery, cross-origin writes,
+repository-URL and `gh` login parsing, three-way sync conflicts, and that
+sync responses never contain the token. The packaged test's synchronization
+against a live GitHub repository remains a separate manual check.
 Browser checks cover the editor, review/save, preview, history, and responsive layout with fixture files. Docker builds run on arm64
 natively and amd64 under emulation. The base Compose stack is checked with an
 isolated project; sharing volumes with a live Sysbox workspace and access from

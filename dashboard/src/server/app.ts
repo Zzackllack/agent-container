@@ -4,12 +4,18 @@ import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import { authentication } from "./auth.js";
 import { FileError, Files } from "./files.js";
+import { SyncError, SyncService } from "./sync.js";
 import { readToolchain } from "./toolchain.js";
 import type { Settings } from "./config.js";
 import type { Overview } from "../shared/types.js";
 
-export async function createApp(config: Settings) {
+export async function createApp(
+  config: Settings,
+  options: { startSyncPolling?: boolean } = {},
+) {
   const files = new Files(config);
+  const sync = new SyncService(config, files);
+  if (options.startSyncPolling) sync.startPolling();
   const auth = await authentication(
     config.state,
     config.publicOrigin?.startsWith("https:") ?? false,
@@ -96,6 +102,45 @@ export async function createApp(config: Settings) {
         : await files.history(id),
     );
   });
+  app.get("/api/sync", async (c) => c.json(await sync.getStatus()));
+  app.put("/api/sync", async (c) => {
+    const body = z
+      .object({
+        repoUrl: z.string().min(1).max(500),
+        branch: z.string().min(1).max(200),
+        intervalMinutes: z.number().int(),
+        enabled: z.boolean(),
+        files: z
+          .object({
+            "codex:instructions": z.boolean().optional(),
+            "codex:override": z.boolean().optional(),
+            "opencode:instructions": z.boolean().optional(),
+            "codex:config": z.boolean().optional(),
+            "opencode:config": z.boolean().optional(),
+          })
+          .strict(),
+      })
+      .strict()
+      .parse(await c.req.json());
+    return c.json(await sync.saveSettings(body));
+  });
+  app.post("/api/sync/run", async (c) => c.json(await sync.runOnce()));
+  app.post("/api/sync/resolve", async (c) => {
+    const body = z
+      .object({
+        key: z.enum([
+          "codex:instructions",
+          "codex:override",
+          "opencode:instructions",
+          "codex:config",
+          "opencode:config",
+        ]),
+        action: z.enum(["overwrite", "keep-local"]),
+      })
+      .strict()
+      .parse(await c.req.json());
+    return c.json(await sync.resolve(body.key, body.action));
+  });
   app.get("/api/overview", async (c) => {
     const [t3, toolchain] = await Promise.all([
       fetch(`${config.t3Internal}/.well-known/t3/environment`, {
@@ -124,6 +169,8 @@ export async function createApp(config: Settings) {
   app.all("/api/*", (c) => c.json({ error: "Unknown API route." }, 404));
   app.onError((error, c) => {
     if (error instanceof FileError)
+      return c.json({ error: error.message }, error.status);
+    if (error instanceof SyncError)
       return c.json({ error: error.message }, error.status);
     if (error instanceof z.ZodError || error instanceof SyntaxError)
       return c.json({ error: "The request is not valid." }, 400);
