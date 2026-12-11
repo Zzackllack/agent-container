@@ -19,6 +19,13 @@ They survive restarts and recreation. No rules repository, scheduled Git pull,
 host credentials, or extra bind mount is required. Project rules can still be
 versioned normally in their own repositories. Keep secrets out of instructions.
 
+Alternatively, the dashboard's optional **Repository sync** page can pull the
+global files (Codex/OpenCode `AGENTS.md` files and, if enabled, `config.toml`
+and `opencode.json`/`jsonc`) from a Git repository using the workspace `gh`
+login — see [Repository sync](dashboard.md#repository-sync-optional) for the
+layout, conflict behaviour, and credential handling. Sync never touches
+project files in this workspace.
+
 ## Migrating an older Git-sync setup
 
 Skip this section if you never enabled the optional instruction overlay.
