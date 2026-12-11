@@ -439,6 +439,152 @@
   color: var(--text-faint);
 }
 
+/* ── Repository sync page ──────────────────────────────────────────────── */
+
+.sync-page {
+  display: grid;
+  gap: 16px;
+  max-width: 860px;
+}
+.sync-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.sync-hint {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  margin-top: 10px;
+}
+.sync-hint.error-text {
+  color: var(--danger);
+}
+.spin {
+  animation: sync-spin 1s linear infinite;
+}
+@keyframes sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.sync-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+.sync-field {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.sync-field input,
+.sync-field select {
+  min-height: 37px;
+  padding: 8px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  width: 100%;
+}
+.sync-field small {
+  font-weight: 400;
+  color: var(--text-faint);
+  line-height: 1.6;
+}
+.sync-row {
+  display: grid;
+  grid-template-columns: 1fr 180px auto;
+  gap: 14px;
+  align-items: end;
+}
+.sync-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  padding-bottom: 10px;
+}
+.sync-actions {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.sync-files {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+.sync-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px;
+  border-top: 1px solid var(--border);
+}
+.sync-file:first-child {
+  border-top: 0;
+}
+.sync-file-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 220px;
+  cursor: pointer;
+}
+.sync-file-check strong {
+  display: block;
+  font-size: 13px;
+}
+.sync-file-check small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-top: 2px;
+}
+.sync-file-message {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-faint);
+  padding-left: 27px;
+}
+.sync-file-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.badge.sync-status-synced {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: transparent;
+}
+.badge.sync-status-conflict,
+.badge.sync-status-error {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+.badge.sync-status-remote-missing {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: transparent;
+}
+
+@media (max-width: 700px) {
+  .sync-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 1100px) {
   .overview-columns {
     grid-template-columns: 1fr;

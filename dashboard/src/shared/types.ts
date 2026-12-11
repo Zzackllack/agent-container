@@ -69,3 +69,60 @@ export interface Overview {
   home: string;
   workspace: string;
 }
+
+/** Logical global documents that can be pulled from the sync repository. */
+export type SyncDocumentKey =
+  | "codex:instructions"
+  | "codex:override"
+  | "opencode:instructions"
+  | "codex:config"
+  | "opencode:config";
+
+export type SyncFileStatus =
+  | "synced"
+  | "pending"
+  | "conflict"
+  | "remote-missing"
+  | "error"
+  | "disabled"
+  | "not-configured";
+
+export interface SyncConfigInput {
+  repoUrl: string;
+  branch: string;
+  intervalMinutes: number;
+  enabled: boolean;
+  files: Partial<Record<SyncDocumentKey, boolean>>;
+}
+
+export interface SyncFileInfo {
+  key: SyncDocumentKey;
+  label: string;
+  remotePath: string | null;
+  docId: string | null;
+  enabled: boolean;
+  status: SyncFileStatus;
+  /** Shortened blob SHA of the remote content last seen; never a credential. */
+  remoteSha?: string;
+  lastCheckedAt?: string;
+  lastAppliedAt?: string;
+  message?: string;
+}
+
+export interface SyncInfo {
+  configured: boolean;
+  enabled: boolean;
+  repoUrl: string | null;
+  host: string | null;
+  owner: string | null;
+  repo: string | null;
+  branch: string;
+  intervalMinutes: number;
+  /** Whether a workspace gh login token was found for this host. The token itself is never exposed. */
+  ghLogin: { present: boolean; user?: string; host: string | null; error?: string };
+  running: boolean;
+  lastRun: { startedAt: string; finishedAt: string; ok: boolean; message: string } | null;
+  files: SyncFileInfo[];
+}
+
+export type SyncResolveAction = "overwrite" | "keep-local";

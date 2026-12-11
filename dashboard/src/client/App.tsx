@@ -4,6 +4,7 @@ import {
   FileCode2,
   LayoutDashboard,
   LogOut,
+  CloudDownload,
   RefreshCw,
   SlidersHorizontal,
 } from "lucide-react";
@@ -12,12 +13,13 @@ import type { Inventory, Overview as OverviewData } from "../shared/types";
 import { Login } from "./components/Login";
 import { Overview } from "./components/Overview";
 import { Documents } from "./components/Documents";
+import { SyncPanel } from "./components/SyncPanel";
 import { Modal } from "./components/Dialog";
 import { ThemeSwitch } from "./components/ThemeSwitch";
 import { ToolchainList, WorkspaceCard } from "./components/WorkspaceStatus";
 import { Logo } from "./components/Logo";
 
-type Page = "overview" | "instructions" | "config";
+type Page = "overview" | "instructions" | "config" | "sync";
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [page, setPage] = useState<Page>("instructions");
@@ -75,6 +77,7 @@ export default function App() {
     { id: "overview" as const, label: "Overview", icon: LayoutDashboard },
     { id: "instructions" as const, label: "Instructions", icon: FileCode2 },
     { id: "config" as const, label: "Configuration", icon: SlidersHorizontal },
+    { id: "sync" as const, label: "Repository sync", icon: CloudDownload },
   ];
   return (
     <div className="app-shell">
@@ -149,6 +152,8 @@ export default function App() {
             openInstructions={() => void navigate("instructions")}
             openConfiguration={() => void navigate("config")}
           />
+        ) : page === "sync" ? (
+          <SyncPanel refresh={refresh} />
         ) : (
           <Documents
             key={page}
