@@ -10,17 +10,17 @@ versions against those pins.
 
 | Tool | Version | Source |
 | --- | --- | --- |
-| Node.js | **26.13.0** (LTS) | `nodejs.org` tarball, SHA-256 pinned |
-| pnpm / yarn | **12.18.0** / **1.22.22** | npm registry (integrity-checked) |
-| uv (`uvx`) | **0.13.7** | Astral release archive, SHA-256 pinned |
-| Go | **1.27.4** | `go.dev` tarball, SHA-256 pinned |
-| Rust (rustc, cargo, rustfmt, clippy) | **1.99.1** | rustup with an image-managed toolchain |
+| Node.js | **26.15.0** (LTS) | `nodejs.org` tarball, SHA-256 pinned |
+| pnpm / yarn | **12.29.0** / **1.22.22** | npm registry (integrity-checked) |
+| uv (`uvx`) | **0.13.14** | Astral release archive, SHA-256 pinned |
+| Go | **1.27.5** | `go.dev` tarball, SHA-256 pinned |
+| Rust (rustc, cargo, rustfmt, clippy) | **1.100.1** | rustup with an image-managed toolchain |
 | Java (OpenJDK) | **25** LTS (`25.0.5+8`) | Debian 13 (`openjdk-25-jdk`) |
-| Maven | **3.10.0** | Apache release tarball, SHA-512 pinned |
-| GitHub CLI | **2.103.3** | checksum-pinned release package |
-| cloudflared (Cloudflare Tunnel) | **2026.10.7** | GitHub release assets, SHA-256 pinned |
+| Maven | **3.10.3** | Apache release tarball, SHA-512 pinned |
+| GitHub CLI | **2.107.0** | checksum-pinned release package |
+| cloudflared (Cloudflare Tunnel) | **2026.12.0** | GitHub release assets, SHA-256 pinned |
 | Python | **3.13.5** | Debian 13 (`python3`, `python3-venv`, `python3-dev`) |
-| Docker Engine/CLI, containerd, Buildx, Compose | **29.9.3**, **2.4.2**, **0.38.1**, **5.7.0** | Docker's signed Debian repository |
+| Docker Engine/CLI, containerd, Buildx, Compose | **29.10.2**, **2.4.3**, **0.39.1**, **5.8.1** | Docker's signed Debian repository |
 
 Node.js lives in `/opt/node`, Go in `/usr/local/go`, Maven in `/opt/maven`, and
 the Rust toolchain in `/opt/rustup`; those trees are root-owned and stay
@@ -122,7 +122,7 @@ No inbound port or extra Compose publishing is required.
 
 ## OpenCode and T3 Code
 
-- **OpenCode 2.2.7:** native glibc binary; the amd64 build uses the baseline
+- **OpenCode 2.5.1:** native glibc binary; the amd64 build uses the baseline
   variant for CPUs without AVX2. Automatic OpenCode updates are disabled.
 - **T3 Code nightly:** standalone Linux server runtime with its bundled web UI,
   terminal support, and resource monitor. No desktop GUI installation or separate
@@ -132,7 +132,7 @@ OpenCode's version and architecture-specific SHA-256 hashes live in
 `versions/opencode.env`; its native packages come from npm without requiring
 Node.js. T3's installer resolves the latest nightly and verifies its archive
 against that release's `SHA256SUMS`. No exact T3 nightly is pinned in this repo.
-The 0.0.46 nightly train supports OpenCode v2; stable T3 0.0.45 does not.
+The 0.1.x nightly train supports OpenCode v2; older T3 releases may not.
 
 Configure provider authentication in the workspace environment:
 
@@ -158,7 +158,7 @@ installations under `/opt` and `/usr/local/bin` remain root-owned; do not use
 
 ## Codex CLI
 
-Codex **0.167.1** is installed from the official native Linux package, including
+Codex **0.177.1** is installed from the official native Linux package, including
 its helper binaries. Node.js is not required for this installation. The version
 and SHA-256 hashes for both architectures are pinned in `versions/codex.env`;
 downloads are verified during the build. To upgrade, update all three values
