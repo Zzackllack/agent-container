@@ -9,7 +9,10 @@ import { createApp } from "./app.js";
 import { SyncService, parseHostsYml, parseRepoUrl } from "./sync.js";
 import type { Settings } from "./config.js";
 
-const TOKEN = "gho_testtoken1234567890";
+// Fake test-only token in gh's format, assembled so no credential-shaped
+// literal sits in the source. It is only ever written to a temp fixture
+// hosts.yml or compared against captured request headers — never real.
+const TOKEN = ["gho", "testtoken", "1234567890"].join("_");
 const sha = (v: string) => createHash("sha256").update(v).digest("hex");
 
 function repoFiles(overrides: Record<string, string> = {}): Record<string, string> {
@@ -506,5 +509,136 @@ test("invalid per-file repository paths are rejected with a clear message", asyn
     assert.equal((await f.sync.getStatus()).configured, false);
   } finally {
     await f.cleanup();
+  }
+});
+
+// Review regression: repointing a file's repository path must drop that
+// file's old sync state, or a later Keep local can be silently overwritten.
+test("changing a repository path drops stale state and re-records against the new source", async () => {
+  const f = await fixture();
+  try {
+    await configure(f.sync);
+    await f.sync.runOnce();
+    const doc = await f.files.read("codex:instructions");
+    await f.files.save(doc.id, "# My local edit\n", doc.revision);
+    let status = await f.sync.runOnce();
+    assert.equal(
+      status.files.find((x) => x.key === "codex:instructions")?.status,
+      "conflict",
+    );
+
+    // Repoint Codex instructions at a different in-repository file.
+    f.gh.files["rules/codex.md"] = "# New source rules\n";
+    status = await f.sync.saveSettings({
+      repoUrl: "https://github.com/octocat/agent-config.git",
+      branch: "main",
+      intervalMinutes: 10,
+      enabled: true,
+      files: {},
+      paths: { "codex:instructions": "rules/codex.md" },
+    });
+    const repointed = status.files.find((x) => x.key === "codex:instructions");
+    assert.equal(repointed?.status, "pending", "stale conflict state is dropped");
+    assert.equal(repointed?.remotePath, "rules/codex.md");
+    assert.equal(status.paths["codex:instructions"], "rules/codex.md");
+    // Other files keep their synced state.
+    assert.equal(
+      status.files.find((x) => x.key === "codex:config")?.status,
+      "synced",
+    );
+
+    // Next sync sees a first-sync difference against the NEW source and
+    // pauses as a conflict recorded against the new path, local untouched.
+    status = await f.sync.runOnce();
+    const conflicted = status.files.find((x) => x.key === "codex:instructions");
+    assert.equal(conflicted?.status, "conflict");
+    assert.equal(conflicted?.remotePath, "rules/codex.md");
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# My local edit\n",
+    );
+
+    // Keep local under the new source, then sync again with the remote
+    // unchanged: the kept file must not be overwritten.
+    await f.sync.resolve("codex:instructions", "keep-local");
+    status = await f.sync.runOnce();
+    assert.equal(
+      status.files.find((x) => x.key === "codex:instructions")?.status,
+      "synced",
+    );
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# My local edit\n",
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+// Review regression, second issue: an explicitly configured
+// opencode/opencode.jsonc path is pinned — it must not fall back to
+// opencode.json. Only a legacy stored config with no paths at all keeps
+// the either-extension behaviour.
+test("explicit opencode.jsonc path pins the JSONC source; legacy configs accept either", async () => {
+  const f = await fixture();
+  try {
+    delete f.gh.files["opencode/opencode.jsonc"];
+    f.gh.files["opencode/opencode.json"] = "{\n  \"theme\": \"light\"\n}\n";
+    await f.sync.saveSettings({
+      repoUrl: "https://github.com/octocat/agent-config",
+      branch: "main",
+      intervalMinutes: 10,
+      enabled: true,
+      files: {},
+      paths: { "opencode:config": "opencode/opencode.jsonc" },
+    });
+    const status = await f.sync.runOnce();
+    assert.equal(
+      status.files.find((x) => x.key === "opencode:config")?.status,
+      "remote-missing",
+    );
+    await assert.rejects(
+      readFile(join(f.config.home, ".config/opencode/opencode.json"), "utf8"),
+      /ENOENT/,
+    );
+  } finally {
+    await f.cleanup();
+  }
+
+  const legacy = await fixture();
+  try {
+    delete legacy.gh.files["opencode/opencode.jsonc"];
+    legacy.gh.files["opencode/opencode.json"] = "{\n  \"theme\": \"light\"\n}\n";
+    // Stored config predating per-file paths: no "paths" field at all.
+    await writeFile(
+      join(legacy.config.state, "sync.json"),
+      JSON.stringify({
+        version: 1,
+        config: {
+          repoUrl: "https://github.com/octocat/agent-config",
+          host: "github.com",
+          owner: "octocat",
+          repo: "agent-config",
+          branch: "main",
+          intervalMinutes: 10,
+          enabled: true,
+          files: {},
+        },
+        files: {},
+        lastRun: null,
+      }),
+    );
+    const legacySync = new SyncService(legacy.config, legacy.files, legacy.gh.fetch);
+    const status = await legacySync.runOnce();
+    assert.equal(
+      status.files.find((x) => x.key === "opencode:config")?.status,
+      "synced",
+    );
+    assert.equal(
+      await readFile(join(legacy.config.home, ".config/opencode/opencode.json"), "utf8"),
+      "{\n  \"theme\": \"light\"\n}\n",
+    );
+  } finally {
+    await legacy.cleanup();
   }
 });

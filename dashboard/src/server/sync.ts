@@ -92,8 +92,13 @@ interface StoredConfig {
   intervalMinutes: number;
   enabled: boolean;
   files: Partial<Record<SyncDocumentKey, boolean>>;
-  /** In-repository source path per document; always fully populated. */
-  paths: Record<SyncDocumentKey, string>;
+  /**
+   * Explicitly configured in-repository source paths. Sparse on purpose:
+   * an absent key means "untouched default", which for the OpenCode
+   * configuration still accepts either extension. Saving settings through
+   * the UI stores every key, pinning paths exactly as shown.
+   */
+  paths: Partial<Record<SyncDocumentKey, string>>;
 }
 
 export function validateRemotePath(
@@ -127,20 +132,26 @@ function defaultPaths(): Record<SyncDocumentKey, string> {
   ) as Record<SyncDocumentKey, string>;
 }
 
+/** Configured paths overlaid on the defaults; used for display and comparisons. */
+function effectivePaths(
+  config: StoredConfig | null,
+): Record<SyncDocumentKey, string> {
+  return { ...defaultPaths(), ...config?.paths };
+}
+
 /**
  * The remote source(s) for one mapping under the current configuration.
- * A configured path always wins — except that the untouched default for the
- * OpenCode configuration keeps accepting either extension, as before.
+ * An explicitly configured path is pinned as-is — including an explicit
+ * opencode.jsonc, which then no longer falls back to opencode.json. Only a
+ * config that predates per-file paths (no stored path at all) keeps the
+ * either-extension behaviour for the OpenCode configuration.
  */
 function resolvedCandidates(
   config: StoredConfig | null,
   mapping: Mapping,
 ): Array<{ candidate: string; docId: string }> {
   const custom = config?.paths?.[mapping.key];
-  const isUntouchedDefault =
-    !custom ||
-    (mapping.key === "opencode:config" && custom === mapping.candidates[0]);
-  if (isUntouchedDefault) {
+  if (!custom) {
     return mapping.candidates.map((candidate, i) => ({
       candidate,
       docId: mapping.docIds[i],
@@ -355,9 +366,10 @@ export class SyncService {
           const storedConfig = parsed.config ?? null;
           return {
             version: 1,
-            // Configs saved before per-file paths existed get the defaults.
+            // Keep paths sparse: configs saved before per-file paths existed
+            // have no stored paths and keep untouched-default behaviour.
             config: storedConfig
-              ? { ...storedConfig, paths: { ...defaultPaths(), ...storedConfig.paths } }
+              ? { ...storedConfig, paths: storedConfig.paths ?? {} }
               : null,
             files: parsed.files ?? {},
             lastRun: parsed.lastRun ?? null,
@@ -653,6 +665,21 @@ export class SyncService {
       previous?.owner === ref.owner &&
       previous?.repo === ref.repo &&
       previous?.branch === branch;
+    // A repointed path invalidates that file's stored state: its remotePath,
+    // SHA and local baseline describe the old source. Keeping them would let
+    // the next sync fast-forward over a file the user chose to keep local
+    // under the new source. Paths are compared effectively (defaults filled
+    // in), so switching opencode.jsonc <-> opencode.json also resets.
+    const previousPaths = effectivePaths(previous);
+    const retainedFiles = sameRepo
+      ? (Object.fromEntries(
+          Object.entries(structuredClone(state.files)).filter(
+            ([key]) =>
+              paths[key as SyncDocumentKey] ===
+              previousPaths[key as SyncDocumentKey],
+          ),
+        ) as typeof state.files)
+      : {};
     const next: StoredState = {
       version: 1,
       config: {
@@ -668,7 +695,7 @@ export class SyncService {
         ),
         paths,
       },
-      files: sameRepo ? structuredClone(state.files) : {},
+      files: retainedFiles,
       lastRun: state.lastRun,
     };
     await this.persist(next);
