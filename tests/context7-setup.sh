@@ -10,7 +10,22 @@ stop_server() {
         server_pid=
     fi
 }
-trap 'stop_server; opencode service stop >/dev/null 2>&1 || true; rm -rf "$test_dir"' EXIT
+cleanup_test() {
+    local status=$?
+    if (( status != 0 )); then
+        echo "FAIL: context7-setup test exited with status $status" >&2
+        for log_file in setup.log setup.err codex.json codex.err debug-config.log probe.log failure.log; do
+            if [[ -f $test_dir/$log_file ]]; then
+                echo "--- $log_file ---" >&2
+                cat "$test_dir/$log_file" >&2 || true
+            fi
+        done
+    fi
+    stop_server
+    opencode service stop >/dev/null 2>&1 || true
+    rm -rf "$test_dir"
+}
+trap cleanup_test EXIT
 # `opencode debug config` can return before V2's asynchronous config/plugin
 # activation settles (the retained service also watches files asynchronously).
 # Stop the service so each attempt forces a fresh loader, then retry until
@@ -52,8 +67,14 @@ cat > "$XDG_CONFIG_HOME/opencode/opencode.jsonc" <<'JSONC'
   "mcp": { "existing": { "type": "local", "command": ["echo", "existing"], "enabled": false } },
 }
 JSONC
-printf 'fixture-context7-key\n' | context7-setup --stdin > "$test_dir/setup.log"
-if rg -q fixture-context7-key "$test_dir/setup.log"; then exit 1; fi
+if ! printf 'fixture-context7-key\n' | context7-setup --stdin > "$test_dir/setup.log" 2> "$test_dir/setup.err"; then
+    echo "FAIL: initial context7-setup exited nonzero (logs dumped by exit trap)" >&2
+    exit 1
+fi
+if rg -q fixture-context7-key "$test_dir/setup.log"; then
+    echo "FAIL: fixture key leaked into context7-setup output" >&2
+    exit 1
+fi
 key_file="$XDG_CONFIG_HOME/agent-container/context7.key"
 for private_file in "$key_file" "$CODEX_HOME/config.toml" "$XDG_CONFIG_HOME/opencode/opencode.jsonc"; do
     mode=$(stat -c %a "$private_file")
@@ -62,13 +83,34 @@ for private_file in "$key_file" "$CODEX_HOME/config.toml" "$XDG_CONFIG_HOME/open
         exit 1
     fi
 done
-rg --quiet 'Keep this preference' "$CODEX_HOME/config.toml"
-rg --quiet 'Keep this preference too' "$XDG_CONFIG_HOME/opencode/opencode.jsonc"
+if ! rg --quiet 'Keep this preference' "$CODEX_HOME/config.toml"; then
+    echo "FAIL: Codex config lost its preserved comment after setup" >&2
+    cat "$CODEX_HOME/config.toml" >&2 || true
+    exit 1
+fi
+if ! rg --quiet 'Keep this preference too' "$XDG_CONFIG_HOME/opencode/opencode.jsonc"; then
+    echo "FAIL: OpenCode config lost its preserved comment after setup" >&2
+    cat "$XDG_CONFIG_HOME/opencode/opencode.jsonc" >&2 || true
+    exit 1
+fi
 # Keys belong in one private file, not literal config values or setup output.
-if rg -q fixture-context7-key "$CODEX_HOME/config.toml" "$XDG_CONFIG_HOME/opencode/opencode.jsonc"; then exit 1; fi
-codex mcp get context7 --json > "$test_dir/codex.json"
-jq -e '.transport.url == "https://mcp.context7.com/mcp" and .transport.bearer_token_env_var == "CONTEXT7_API_KEY"' "$test_dir/codex.json" >/dev/null
-codex mcp get existing --json > /dev/null
+if rg -q fixture-context7-key "$CODEX_HOME/config.toml" "$XDG_CONFIG_HOME/opencode/opencode.jsonc"; then
+    echo "FAIL: fixture key appears literally in a provider config" >&2
+    exit 1
+fi
+if ! codex mcp get context7 --json > "$test_dir/codex.json" 2> "$test_dir/codex.err"; then
+    echo "FAIL: codex mcp get context7 exited nonzero" >&2
+    exit 1
+fi
+if ! jq -e '.transport.url == "https://mcp.context7.com/mcp" and .transport.bearer_token_env_var == "CONTEXT7_API_KEY"' "$test_dir/codex.json" >/dev/null; then
+    echo "FAIL: Codex context7 transport does not match the expected url/env var" >&2
+    cat "$test_dir/codex.json" >&2 || true
+    exit 1
+fi
+if ! codex mcp get existing --json > /dev/null; then
+    echo "FAIL: codex mcp get existing exited nonzero" >&2
+    exit 1
+fi
 wait_debug_config "$test_dir/opencode.json" \
     '[.[] | select(.type == "document") | .info] | any(.model.providerID == "fixture" and .model.model == "model" and .mcp.servers.existing.disabled == true and .mcp.servers.context7.headers.Authorization == "***")' \
     "fixture model, existing server disabled, context7 authorization redacted"
@@ -102,7 +144,10 @@ verify_key_loading() {
         cat "$test_dir/probe.log" >&2 || true
         exit 1
     fi
-    test "$(cat "$test_dir/key-observed")" = "$expected"
+    if [[ $(cat "$test_dir/key-observed") != "$expected" ]]; then
+        echo "FAIL: MCP probe observed a different CONTEXT7_API_KEY than expected" >&2
+        exit 1
+    fi
     rm "$test_dir/key-observed"
 }
 verify_key_loading fixture-context7-key
