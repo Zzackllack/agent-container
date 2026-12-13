@@ -441,10 +441,12 @@
 
 /* ── Repository sync page ──────────────────────────────────────────────── */
 
+/* Page padding/max-width come from the shared .sync-page rules in shell.css,
+   alongside .documents-page and .overview-page. */
 .sync-page {
   display: grid;
-  gap: 16px;
-  max-width: 860px;
+  gap: 20px;
+  align-items: start;
 }
 .sync-card h2 {
   display: flex;
@@ -491,6 +493,14 @@
   font-size: 13px;
   width: 100%;
 }
+.sync-field select:focus-visible,
+.sync-field input:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.sync-field :disabled {
+  opacity: 0.55;
+}
 .sync-field small {
   font-weight: 400;
   color: var(--text-faint);
@@ -518,16 +528,18 @@
 }
 .sync-files {
   display: grid;
-  gap: 4px;
-  margin-top: 12px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
 }
 .sync-file {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 10px 4px;
+  gap: 11px;
+  padding: 11px 0;
   border-top: 1px solid var(--border);
+  list-style: none;
 }
 .sync-file:first-child {
   border-top: 0;
@@ -555,7 +567,7 @@
   font-size: 12px;
   line-height: 1.6;
   color: var(--text-faint);
-  padding-left: 27px;
+  padding-left: 25px;
 }
 .sync-file-actions {
   display: flex;
