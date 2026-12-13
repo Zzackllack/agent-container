@@ -119,9 +119,14 @@ fetch-based: the dashboard server calls the GitHub API over HTTPS (no `git`
 binary, no command execution, no redirects followed) and writes only the
 allowlisted global documents — never workspace or project files.
 
-- Repository layout: `codex/AGENTS.md`, `codex/AGENTS.override.md`,
+- Repository layout: by default `codex/AGENTS.md`, `codex/AGENTS.override.md`,
   `codex/config.toml`, `opencode/AGENTS.md`, and `opencode/opencode.jsonc`
-  (or `opencode.json`). Each file can be excluded individually. Configuration
+  (or `opencode.json`). Each file's repository path can be changed in the
+  Files list (for example to match a dotfiles layout); paths must be relative
+  paths inside the repository, and the OpenCode configuration path must end
+  in `.json` or `.jsonc`, which also selects the local target filename. The
+  local destination never changes — only the allowlisted global documents
+  are written. Each file can also be excluded individually. Configuration
   files can contain secrets, so sync them only into a private repository.
 - Access reuses the workspace `gh` login. The server reads the token for the
   repository host from `~/.config/gh/hosts.yml` in the shared home volume,
