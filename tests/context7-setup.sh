@@ -11,6 +11,28 @@ stop_server() {
     fi
 }
 trap 'stop_server; opencode service stop >/dev/null 2>&1 || true; rm -rf "$test_dir"' EXIT
+# `opencode debug config` can return before V2's asynchronous config/plugin
+# activation settles (the retained service also watches files asynchronously).
+# Stop the service so each attempt forces a fresh loader, then retry until
+# the filter matches. On final failure, print the captured output: debug
+# config redacts authorization headers, and every credential here is a fake.
+wait_debug_config() {
+    local outfile=$1 filter=$2 label=$3 attempt
+    for ((attempt = 0; attempt < 30; attempt++)); do
+        opencode service stop >/dev/null 2>&1 || true
+        if opencode debug config > "$outfile" 2> "$test_dir/debug-config.log" \
+            && jq -e "$filter" "$outfile" >/dev/null; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    echo "FAIL: OpenCode debug config never satisfied: $label" >&2
+    echo "--- debug config output ---" >&2
+    cat "$outfile" >&2 || true
+    echo "--- debug config stderr ---" >&2
+    cat "$test_dir/debug-config.log" >&2 || true
+    return 1
+}
 export HOME="$test_dir/home" CODEX_HOME="$test_dir/home/.codex"
 export XDG_CONFIG_HOME="$test_dir/home/.config" XDG_DATA_HOME="$test_dir/data"
 export XDG_STATE_HOME="$test_dir/state" XDG_CACHE_HOME="$test_dir/cache"
@@ -33,9 +55,13 @@ JSONC
 printf 'fixture-context7-key\n' | context7-setup --stdin > "$test_dir/setup.log"
 if rg -q fixture-context7-key "$test_dir/setup.log"; then exit 1; fi
 key_file="$XDG_CONFIG_HOME/agent-container/context7.key"
-test "$(stat -c %a "$key_file")" = 600
-test "$(stat -c %a "$CODEX_HOME/config.toml")" = 600
-test "$(stat -c %a "$XDG_CONFIG_HOME/opencode/opencode.jsonc")" = 600
+for private_file in "$key_file" "$CODEX_HOME/config.toml" "$XDG_CONFIG_HOME/opencode/opencode.jsonc"; do
+    mode=$(stat -c %a "$private_file")
+    if [[ $mode != 600 ]]; then
+        echo "FAIL: $private_file has mode $mode, expected 600" >&2
+        exit 1
+    fi
+done
 rg --quiet 'Keep this preference' "$CODEX_HOME/config.toml"
 rg --quiet 'Keep this preference too' "$XDG_CONFIG_HOME/opencode/opencode.jsonc"
 # Keys belong in one private file, not literal config values or setup output.
@@ -43,9 +69,13 @@ if rg -q fixture-context7-key "$CODEX_HOME/config.toml" "$XDG_CONFIG_HOME/openco
 codex mcp get context7 --json > "$test_dir/codex.json"
 jq -e '.transport.url == "https://mcp.context7.com/mcp" and .transport.bearer_token_env_var == "CONTEXT7_API_KEY"' "$test_dir/codex.json" >/dev/null
 codex mcp get existing --json > /dev/null
-opencode debug config > "$test_dir/opencode.json"
-jq -e '[.[] | select(.type == "document") | .info] | any(.model.providerID == "fixture" and .model.model == "model" and .mcp.servers.existing.disabled == true and .mcp.servers.context7.headers.Authorization == "***")' "$test_dir/opencode.json" >/dev/null
-rg -Fq 'Bearer {env:CONTEXT7_API_KEY}' "$XDG_CONFIG_HOME/opencode/opencode.jsonc"
+wait_debug_config "$test_dir/opencode.json" \
+    '[.[] | select(.type == "document") | .info] | any(.model.providerID == "fixture" and .model.model == "model" and .mcp.servers.existing.disabled == true and .mcp.servers.context7.headers.Authorization == "***")' \
+    "fixture model, existing server disabled, context7 authorization redacted"
+if ! rg -Fq 'Bearer {env:CONTEXT7_API_KEY}' "$XDG_CONFIG_HOME/opencode/opencode.jsonc"; then
+    echo "FAIL: opencode.jsonc does not reference CONTEXT7_API_KEY via the environment" >&2
+    exit 1
+fi
 
 # Debug output redacts headers. A local MCP child proves the launcher exports the
 # stored key to OpenCode, without sending fixture credentials to a remote service.
@@ -67,6 +97,11 @@ verify_key_loading() {
         sleep 0.2
     done
     stop_server
+    if [[ ! -f $test_dir/key-observed ]]; then
+        echo "FAIL: MCP probe never observed CONTEXT7_API_KEY; probe log follows" >&2
+        cat "$test_dir/probe.log" >&2 || true
+        exit 1
+    fi
     test "$(cat "$test_dir/key-observed")" = "$expected"
     rm "$test_dir/key-observed"
 }
@@ -105,11 +140,11 @@ rm "$XDG_CONFIG_HOME/opencode/opencode.json" "$XDG_CONFIG_HOME/opencode/opencode
 # A fresh workspace should not require a pre-existing OpenCode config.
 printf 'fresh-fixture-key\n' | context7-setup --stdin >/dev/null
 codex mcp get context7 --json >/dev/null
-# These fixtures replace the config filename. Start a fresh loader rather than
-# depending on the retained service's asynchronous file watcher.
-opencode service stop >/dev/null 2>&1
-opencode debug config > "$test_dir/fresh.json"
-jq -e '[.[] | select(.type == "document") | .info] | any(.mcp.servers.context7.headers.Authorization == "***")' "$test_dir/fresh.json" >/dev/null
+# These fixtures replace the config filename. wait_debug_config stops the
+# retained service each attempt rather than depending on its async watcher.
+wait_debug_config "$test_dir/fresh.json" \
+    '[.[] | select(.type == "document") | .info] | any(.mcp.servers.context7.headers.Authorization == "***")' \
+    "context7 authorization redacted in the fresh config"
 verify_key_loading fresh-fixture-key
 # V2 ignores legacy config.json: do not silently publish credentials to it.
 mv "$XDG_CONFIG_HOME/opencode/opencode.json" "$XDG_CONFIG_HOME/opencode/config.json"
@@ -117,8 +152,8 @@ if printf 'must-not-publish\n' | context7-setup --stdin >/dev/null 2>&1; then ex
 mv "$XDG_CONFIG_HOME/opencode/config.json" "$XDG_CONFIG_HOME/opencode/opencode.json"
 mv "$XDG_CONFIG_HOME/opencode/opencode.json" "$XDG_CONFIG_HOME/opencode/opencode.jsonc"
 printf 'fresh-fixture-key\n' | context7-setup --stdin >/dev/null
-opencode service stop >/dev/null 2>&1
-opencode debug config > "$test_dir/legacy.json"
-jq -e '[.[] | select(.type == "document") | .info] | any(.mcp.servers.context7.url == "https://mcp.context7.com/mcp")' "$test_dir/legacy.json" >/dev/null
+wait_debug_config "$test_dir/legacy.json" \
+    '[.[] | select(.type == "document") | .info] | any(.mcp.servers.context7.url == "https://mcp.context7.com/mcp")' \
+    "context7 server present after renaming config.json to opencode.json"
 test ! -e "$XDG_CONFIG_HOME/opencode/opencode.json"
 echo 'Context7 configuration, preservation, rotation, and failure checks passed.'
