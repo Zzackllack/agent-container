@@ -142,13 +142,15 @@ nav {
 }
 
 .documents-page,
-.overview-page {
+.overview-page,
+.sync-page {
   padding: 0 32px 28px;
 }
 
 @media (min-width: 1600px) {
   .documents-page,
-  .overview-page {
+  .overview-page,
+  .sync-page {
     max-width: 1600px;
     margin: 0 auto;
   }
@@ -162,7 +164,8 @@ nav {
     padding-inline: 12px;
   }
   .documents-page,
-  .overview-page {
+  .overview-page,
+  .sync-page {
     padding-inline: 24px;
   }
 }
@@ -225,7 +228,8 @@ nav {
     font-size: 12px;
   }
   .documents-page,
-  .overview-page {
+  .overview-page,
+  .sync-page {
     padding-inline: 16px;
   }
 }

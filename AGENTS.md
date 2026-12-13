@@ -55,7 +55,10 @@ say so in the handoff instead of silently leaving gigabytes behind.
   Preserve existing files; reject symlinks and paths outside the allowlist.
 - Keep dashboard file access allowlisted, with private backups and revision
   checks; do not expose auth stores, arbitrary files, or command execution.
-  See [dashboard boundaries](docs/dashboard.md).
+  Repository sync is the one exception for credentials: it may read the
+  workspace `gh` token server-side only, send it solely to that host's
+  GitHub API, and never return, log, or modify it. See
+  [dashboard boundaries](docs/dashboard.md).
 - Use fake credentials and disposable projects/volumes for tests. Report exactly
   what passed: local builds do not prove live Sysbox or authenticated agent tasks.
 - Keep examples generic and credentials out of Git. Commit coherent changes with
