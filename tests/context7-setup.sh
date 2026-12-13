@@ -71,8 +71,8 @@ if ! printf 'fixture-context7-key\n' | context7-setup --stdin > "$test_dir/setup
     echo "FAIL: initial context7-setup exited nonzero (logs dumped by exit trap)" >&2
     exit 1
 fi
-if rg -q fixture-context7-key "$test_dir/setup.log"; then
-    echo "FAIL: fixture key leaked into context7-setup output" >&2
+if rg -q fixture-context7-key "$test_dir/setup.log" "$test_dir/setup.err"; then
+    echo "FAIL: fixture key leaked into context7-setup output (stdout or stderr)" >&2
     exit 1
 fi
 key_file="$XDG_CONFIG_HOME/agent-container/context7.key"
