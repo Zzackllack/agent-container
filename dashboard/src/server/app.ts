@@ -119,6 +119,16 @@ export async function createApp(
             "opencode:config": z.boolean().optional(),
           })
           .strict(),
+        paths: z
+          .object({
+            "codex:instructions": z.string().max(300).optional(),
+            "codex:override": z.string().max(300).optional(),
+            "opencode:instructions": z.string().max(300).optional(),
+            "codex:config": z.string().max(300).optional(),
+            "opencode:config": z.string().max(300).optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .parse(await c.req.json());

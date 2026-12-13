@@ -431,3 +431,80 @@ test("sync API requires a session and validates settings without exposing the to
     await f.cleanup();
   }
 });
+
+test("per-file repository paths can point anywhere in the repo", async () => {
+  const f = await fixture();
+  try {
+    // A dotfiles-style layout instead of the default codex/+opencode/ one.
+    f.gh.files = {
+      "AGENTS.md": "# Shared root rules\n",
+      "dotfiles/codex.toml": "model = \"custom-path\"\n",
+      ".config/opencode/opencode.json": "{\n  \"theme\": \"light\"\n}\n",
+    };
+    const status = await f.sync.saveSettings({
+      repoUrl: "https://github.com/octocat/dotfiles",
+      branch: "main",
+      intervalMinutes: 10,
+      enabled: true,
+      files: {},
+      paths: {
+        "codex:instructions": "AGENTS.md",
+        "codex:config": "dotfiles/codex.toml",
+        "opencode:config": ".config/opencode/opencode.json",
+      },
+    });
+    assert.equal(status.paths["codex:instructions"], "AGENTS.md");
+    assert.equal(status.paths["opencode:instructions"], "opencode/AGENTS.md");
+    await f.sync.runOnce();
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/AGENTS.md"), "utf8"),
+      "# Shared root rules\n",
+    );
+    assert.equal(
+      await readFile(join(f.config.home, ".codex/config.toml"), "utf8"),
+      "model = \"custom-path\"\n",
+    );
+    // The .json extension selects the JSON local target, not JSONC.
+    assert.equal(
+      await readFile(join(f.config.home, ".config/opencode/opencode.json"), "utf8"),
+      "{\n  \"theme\": \"light\"\n}\n",
+    );
+    await assert.rejects(
+      readFile(join(f.config.home, ".config/opencode/opencode.jsonc"), "utf8"),
+      /ENOENT/,
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("invalid per-file repository paths are rejected with a clear message", async () => {
+  const f = await fixture();
+  try {
+    const base = {
+      repoUrl: "https://github.com/octocat/agent-config",
+      branch: "main",
+      intervalMinutes: 10,
+      enabled: true,
+      files: {},
+    };
+    for (const paths of [
+      { "codex:instructions": "../AGENTS.md" },
+      { "codex:instructions": "/AGENTS.md" },
+      { "codex:instructions": "a\\b.md" },
+      { "codex:instructions": "a//b.md" },
+      { "codex:instructions": "folder/" },
+      { "codex:instructions": "" },
+      { "opencode:config": "opencode/config.yaml" },
+    ] as Array<Record<string, string>>) {
+      await assert.rejects(
+        f.sync.saveSettings({ ...base, paths }),
+        /Invalid repository path/,
+        JSON.stringify(paths),
+      );
+    }
+    assert.equal((await f.sync.getStatus()).configured, false);
+  } finally {
+    await f.cleanup();
+  }
+});

@@ -562,6 +562,33 @@
   color: var(--text-faint);
   margin-top: 2px;
 }
+.sync-path {
+  flex-basis: 100%;
+  padding-left: 25px;
+}
+.sync-path input {
+  width: min(420px, 100%);
+  min-height: 31px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.sync-path input:focus {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+.sync-path input:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.sync-path input:disabled {
+  opacity: 0.55;
+}
 .sync-file-message {
   flex-basis: 100%;
   font-size: 12px;

@@ -92,6 +92,67 @@ interface StoredConfig {
   intervalMinutes: number;
   enabled: boolean;
   files: Partial<Record<SyncDocumentKey, boolean>>;
+  /** In-repository source path per document; always fully populated. */
+  paths: Record<SyncDocumentKey, string>;
+}
+
+export function validateRemotePath(
+  key: SyncDocumentKey,
+  value: string,
+  label: string,
+): string {
+  const path = value.trim();
+  const fail = (why: string): never => {
+    throw new SyncError(
+      422,
+      `Invalid repository path for ${label}: ${why} Use a relative path inside the repository, for example codex/AGENTS.md.`,
+    );
+  };
+  if (!path) fail("the path is empty.");
+  if (path.length > 300) fail("the path is too long.");
+  if (path.startsWith("/")) fail("absolute paths are not accepted.");
+  if (path.includes("\\")) fail("backslashes are not accepted; use forward slashes.");
+  if (/[\0-\x1f\x7f]/.test(path)) fail("control characters are not accepted.");
+  if (path.endsWith("/")) fail("the path must name a file, not a folder.");
+  if (path.split("/").some((segment) => !segment || segment === "." || segment === ".."))
+    fail("empty, “.” and “..” segments are not accepted.");
+  if (key === "opencode:config" && !path.endsWith(".json") && !path.endsWith(".jsonc"))
+    fail("the OpenCode configuration path must end in .json or .jsonc so the local target file is unambiguous.");
+  return path;
+}
+
+function defaultPaths(): Record<SyncDocumentKey, string> {
+  return Object.fromEntries(
+    MAPPINGS.map((m) => [m.key, m.candidates[0]]),
+  ) as Record<SyncDocumentKey, string>;
+}
+
+/**
+ * The remote source(s) for one mapping under the current configuration.
+ * A configured path always wins — except that the untouched default for the
+ * OpenCode configuration keeps accepting either extension, as before.
+ */
+function resolvedCandidates(
+  config: StoredConfig | null,
+  mapping: Mapping,
+): Array<{ candidate: string; docId: string }> {
+  const custom = config?.paths?.[mapping.key];
+  const isUntouchedDefault =
+    !custom ||
+    (mapping.key === "opencode:config" && custom === mapping.candidates[0]);
+  if (isUntouchedDefault) {
+    return mapping.candidates.map((candidate, i) => ({
+      candidate,
+      docId: mapping.docIds[i],
+    }));
+  }
+  const docId =
+    mapping.key === "opencode:config"
+      ? custom.endsWith(".jsonc")
+        ? "opencode:config:jsonc"
+        : "opencode:config:json"
+      : mapping.docIds[0];
+  return [{ candidate: custom, docId }];
 }
 
 interface FileState {
@@ -291,9 +352,13 @@ export class SyncService {
           const parsed = JSON.parse(text) as StoredState;
           if (parsed.version !== 1 || typeof parsed !== "object" || !parsed)
             throw new Error("unexpected version");
+          const storedConfig = parsed.config ?? null;
           return {
             version: 1,
-            config: parsed.config ?? null,
+            // Configs saved before per-file paths existed get the defaults.
+            config: storedConfig
+              ? { ...storedConfig, paths: { ...defaultPaths(), ...storedConfig.paths } }
+              : null,
             files: parsed.files ?? {},
             lastRun: parsed.lastRun ?? null,
           };
@@ -519,11 +584,12 @@ export class SyncService {
       if (!config) status = "not-configured";
       else if (!enabled) status = "disabled";
       else status = stored?.status ?? "pending";
+      const resolved = resolvedCandidates(config, mapping);
       return {
         key: mapping.key,
         label: mapping.label,
-        remotePath: stored?.remotePath ?? mapping.candidates[0],
-        docId: stored?.docId ?? mapping.docIds[0],
+        remotePath: stored?.remotePath ?? resolved[0].candidate,
+        docId: stored?.docId ?? resolved[0].docId,
         enabled,
         status,
         remoteSha: stored?.remoteSha?.slice(0, 12),
@@ -541,6 +607,7 @@ export class SyncService {
       repo: config?.repo ?? null,
       branch: config?.branch ?? "main",
       intervalMinutes: config?.intervalMinutes ?? 10,
+      paths: config ? { ...defaultPaths(), ...config.paths } : defaultPaths(),
       ghLogin,
       running: this.running,
       lastRun: this.loadError && !state.lastRun
@@ -570,6 +637,16 @@ export class SyncService {
     const branch = validateBranch(input.branch || "main");
     const repoUrl = `https://${ref.host}/${ref.owner}/${ref.repo}`;
     const state = await this.load();
+    const paths = Object.fromEntries(
+      MAPPINGS.map((m) => [
+        m.key,
+        validateRemotePath(
+          m.key,
+          input.paths?.[m.key] ?? state.config?.paths?.[m.key] ?? m.candidates[0],
+          m.label,
+        ),
+      ]),
+    ) as Record<SyncDocumentKey, string>;
     const previous = state.config;
     const sameRepo =
       previous?.host === ref.host &&
@@ -589,6 +666,7 @@ export class SyncService {
         files: Object.fromEntries(
           MAPPINGS.map((m) => [m.key, input.files[m.key] ?? true]),
         ),
+        paths,
       },
       files: sameRepo ? structuredClone(state.files) : {},
       lastRun: state.lastRun,
@@ -624,28 +702,29 @@ export class SyncService {
   ): Promise<void> {
     const enabled = config.files[mapping.key] ?? true;
     const checkedAt = new Date().toISOString();
+    const sources = resolvedCandidates(config, mapping);
     if (!enabled) {
       this.setFile(state, {
         key: mapping.key,
-        remotePath: state.files[mapping.key]?.remotePath ?? mapping.candidates[0],
-        docId: state.files[mapping.key]?.docId ?? mapping.docIds[0],
+        remotePath: state.files[mapping.key]?.remotePath ?? sources[0].candidate,
+        docId: state.files[mapping.key]?.docId ?? sources[0].docId,
         status: "disabled",
         message: "Sync is off for this file.",
         lastCheckedAt: checkedAt,
       });
       return;
     }
-    const present = mapping.candidates
-      .map((candidate, i) => ({ candidate, docId: mapping.docIds[i], sha: tree.get(candidate) }))
+    const present = sources
+      .map((source) => ({ candidate: source.candidate, docId: source.docId, sha: tree.get(source.candidate) }))
       .filter((entry) => entry.sha !== undefined);
     const previous = state.files[mapping.key];
     if (present.length === 0) {
       this.setFile(state, {
         key: mapping.key,
-        remotePath: previous?.remotePath ?? mapping.candidates[0],
-        docId: previous?.docId ?? mapping.docIds[0],
+        remotePath: previous?.remotePath ?? sources[0].candidate,
+        docId: previous?.docId ?? sources[0].docId,
         status: "remote-missing",
-        message: `${mapping.candidates[0]} is not in ${config.owner}/${config.repo} (${config.branch}). Any local file was kept unchanged.`,
+        message: `${sources[0].candidate} is not in ${config.owner}/${config.repo} (${config.branch}). Any local file was kept unchanged.`,
         lastCheckedAt: checkedAt,
       });
       return;
@@ -819,8 +898,9 @@ export class SyncService {
     if (!mapping) throw new SyncError(422, "Unknown sync file.");
     const stored = state.files[key];
     const now = new Date().toISOString();
+    const sources = resolvedCandidates(config, mapping);
     if (action === "keep-local") {
-      const docId = stored?.docId ?? mapping.docIds[0];
+      const docId = stored?.docId ?? sources[0].docId;
       const local = await this.files.read(docId).catch((e: unknown) => {
         if (e instanceof FileError) throw new SyncError(e.status === 404 ? 422 : 500, e.message);
         throw e;
@@ -828,7 +908,7 @@ export class SyncService {
       if (!local.exists)
         throw new SyncError(422, "There is no local file to keep. Use Overwrite with remote, or create the file in the editor first.");
       this.setFile(state, {
-        key, remotePath: stored?.remotePath ?? mapping.candidates[0], docId,
+        key, remotePath: stored?.remotePath ?? sources[0].candidate, docId,
         remoteSha: stored?.remoteSha, baseLocalHash: local.revision, status: "synced",
         message: "Keeping the local version as the new baseline. Future repository changes will replace it.",
         lastCheckedAt: now,
@@ -840,8 +920,8 @@ export class SyncService {
     // overwrite
     const login = await this.readGhLogin(config.host);
     const tree = await this.fetchTree(config, login.token);
-    const present = mapping.candidates
-      .map((candidate, i) => ({ candidate, docId: mapping.docIds[i], sha: tree.get(candidate) }))
+    const present = sources
+      .map((source) => ({ candidate: source.candidate, docId: source.docId, sha: tree.get(source.candidate) }))
       .filter((e) => e.sha !== undefined);
     if (present.length !== 1)
       throw new SyncError(422, present.length === 0

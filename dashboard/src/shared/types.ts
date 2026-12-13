@@ -93,6 +93,8 @@ export interface SyncConfigInput {
   intervalMinutes: number;
   enabled: boolean;
   files: Partial<Record<SyncDocumentKey, boolean>>;
+  /** In-repository source path per document; omitted keys use the defaults. */
+  paths?: Partial<Record<SyncDocumentKey, string>>;
 }
 
 export interface SyncFileInfo {
@@ -118,6 +120,8 @@ export interface SyncInfo {
   repo: string | null;
   branch: string;
   intervalMinutes: number;
+  /** Effective in-repository source path per document (configured or default). */
+  paths: Record<SyncDocumentKey, string>;
   /** Whether a workspace gh login token was found for this host. The token itself is never exposed. */
   ghLogin: { present: boolean; user?: string; host: string | null; error?: string };
   running: boolean;

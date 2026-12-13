@@ -42,6 +42,9 @@ export function SyncPanel({ refresh }: { refresh: () => void }) {
   const [fileToggles, setFileToggles] = useState<
     Partial<Record<SyncDocumentKey, boolean>>
   >({});
+  const [paths, setPaths] = useState<Partial<Record<SyncDocumentKey, string>>>(
+    {},
+  );
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<"save" | "run" | SyncResolveAction | null>(
     null,
@@ -67,6 +70,7 @@ export function SyncPanel({ refresh }: { refresh: () => void }) {
     setFileToggles(
       Object.fromEntries(next.files.map((f) => [f.key, f.enabled])),
     );
+    setPaths({ ...next.paths });
   }, []);
 
   const load = useCallback(async () => {
@@ -105,6 +109,7 @@ export function SyncPanel({ refresh }: { refresh: () => void }) {
           intervalMinutes: interval,
           enabled,
           files: fileToggles,
+          paths,
         },
       });
       applyInfo(next);
@@ -281,11 +286,12 @@ export function SyncPanel({ refresh }: { refresh: () => void }) {
           <div>
             <h2>Repository</h2>
             <p className="card-subtitle">
-              Use a small repository just for these files, laid out as{" "}
-              <code>codex/AGENTS.md</code>, <code>codex/config.toml</code>,{" "}
-              <code>opencode/AGENTS.md</code>, and{" "}
-              <code>opencode/opencode.jsonc</code> (or <code>.json</code>).
-              Workspace and project files in this workspace are never synced.
+              Use a small repository just for these files. The default source
+              paths are <code>codex/AGENTS.md</code>,{" "}
+              <code>codex/config.toml</code>, <code>opencode/AGENTS.md</code>,
+              and <code>opencode/opencode.jsonc</code> — each file&apos;s path
+              can be changed in the Files list below. Workspace and project
+              files in this workspace are never synced.
             </p>
           </div>
         </div>
@@ -387,8 +393,10 @@ export function SyncPanel({ refresh }: { refresh: () => void }) {
             <p className="card-subtitle">
               Tick a file to include it in the next sync, then remove the tick
               and save settings to stop pulling it (the local copy is kept).
-              Configuration files can contain secrets — only sync them if this
-              repository is private and you accept that risk.
+              The path under each file is where sync reads it from in the
+              repository — change it if your layout differs, then save
+              settings. Configuration files can contain secrets — only sync
+              them if this repository is private and you accept that risk.
             </p>
           </div>
           <span className="badge">
@@ -458,6 +466,19 @@ export function SyncPanel({ refresh }: { refresh: () => void }) {
                   </button>
                 </span>
               ) : null}
+              <label className="sync-path">
+                <span className="sr-only">
+                  Repository path for {file.label}
+                </span>
+                <input
+                  value={paths[file.key] ?? file.remotePath ?? ""}
+                  disabled={!!running}
+                  spellCheck={false}
+                  onChange={(e) =>
+                    setPaths((prev) => ({ ...prev, [file.key]: e.target.value }))
+                  }
+                />
+              </label>
               {file.message ? (
                 <p className="sync-file-message">{file.message}</p>
               ) : null}
