@@ -188,7 +188,7 @@ this separate dashboard service.
 
 ## Development and checks
 
-Use Node.js 26 and pnpm 12.29.0. The lockfile pins frontend/backend dependencies.
+Use Node.js 26 and pnpm 12.30.1. The lockfile pins frontend/backend dependencies.
 For development, use disposable paths rather than your actual agent home:
 
 ```sh
