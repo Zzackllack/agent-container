@@ -10,15 +10,15 @@ versions against those pins.
 
 | Tool | Version | Source |
 | --- | --- | --- |
-| Node.js | **26.15.0** (LTS) | `nodejs.org` tarball, SHA-256 pinned |
-| pnpm / yarn | **12.29.0** / **1.22.22** | npm registry (integrity-checked) |
-| uv (`uvx`) | **0.13.14** | Astral release archive, SHA-256 pinned |
+| Node.js | **26.15.1** (LTS) | `nodejs.org` tarball, SHA-256 pinned |
+| pnpm / yarn | **12.30.1** / **1.22.22** | npm registry (integrity-checked) |
+| uv (`uvx`) | **0.14.0** | Astral release archive, SHA-256 pinned |
 | Go | **1.27.5** | `go.dev` tarball, SHA-256 pinned |
 | Rust (rustc, cargo, rustfmt, clippy) | **1.100.1** | rustup with an image-managed toolchain |
 | Java (OpenJDK) | **25** LTS (`25.0.5+8`) | Debian 13 (`openjdk-25-jdk`) |
 | Maven | **3.10.3** | Apache release tarball, SHA-512 pinned |
-| GitHub CLI | **2.107.0** | checksum-pinned release package |
-| cloudflared (Cloudflare Tunnel) | **2026.12.0** | GitHub release assets, SHA-256 pinned |
+| GitHub CLI | **2.108.0** | checksum-pinned release package |
+| cloudflared (Cloudflare Tunnel) | **2026.12.2** | GitHub release assets, SHA-256 pinned |
 | Python | **3.13.5** | Debian 13 (`python3`, `python3-venv`, `python3-dev`) |
 | Docker Engine/CLI, containerd, Buildx, Compose | **29.10.2**, **2.4.3**, **0.39.1**, **5.8.1** | Docker's signed Debian repository |
 
@@ -122,7 +122,7 @@ No inbound port or extra Compose publishing is required.
 
 ## OpenCode and T3 Code
 
-- **OpenCode 2.5.1:** native glibc binary; the amd64 build uses the baseline
+- **OpenCode 2.6.6:** native glibc binary; the amd64 build uses the baseline
   variant for CPUs without AVX2. Automatic OpenCode updates are disabled.
 - **T3 Code nightly:** standalone Linux server runtime with its bundled web UI,
   terminal support, and resource monitor. No desktop GUI installation or separate
@@ -158,7 +158,7 @@ installations under `/opt` and `/usr/local/bin` remain root-owned; do not use
 
 ## Codex CLI
 
-Codex **0.177.1** is installed from the official native Linux package, including
+Codex **0.179.0** is installed from the official native Linux package, including
 its helper binaries. Node.js is not required for this installation. The version
 and SHA-256 hashes for both architectures are pinned in `versions/codex.env`;
 downloads are verified during the build. To upgrade, update all three values
