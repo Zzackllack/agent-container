@@ -156,7 +156,7 @@ verify_key_loading() {
     fi
     observed=$(cat "$test_dir/key-observed")
     if [[ $observed != "$expected" ]]; then
-        echo "FAIL: MCP probe observed '$observed' instead of '$expected'" >&2
+        echo "FAIL: MCP probe observed a different CONTEXT7_API_KEY than expected" >&2
         exit 1
     fi
     rm "$test_dir/key-observed"
