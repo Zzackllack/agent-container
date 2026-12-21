@@ -25,7 +25,8 @@ runtime responsibilities. Read the relevant guide before changing one:
 - Docker copies each installer and its version file into the same temporary
   directory; installers expect that layout rather than a source-tree invocation.
 - T3 follows nightly without an exact version pin. Resolve the current train at
-  image build time and verify the release's SHA256SUMS. `T3_REFRESH` bypasses the
+  image build time from the public release Atom feed rather than the rate-limited
+  REST API, and verify the release's SHA256SUMS. `T3_REFRESH` bypasses the
   install layer cache. Existing homes keep the updater-selected runtime.
 - OpenCode uses v2 native npm platform archives. Check upstream documentation
   before changing pins; update both architecture hashes and [documented versions](tools.md).

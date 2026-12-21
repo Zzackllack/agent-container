@@ -157,13 +157,14 @@ def main() -> None:
     image = sys.argv[1] if len(sys.argv) > 1 else "agent-container:check"
     target = docker("run", "--rm", image, "cat", "/opt/t3/.install-complete")
     with urllib.request.urlopen(
-        "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=100"
+        "https://github.com/pingdotgg/t3code/releases.atom"
     ) as response:
-        nightlies = [
-            release["tag_name"][1:]
-            for release in json.load(response)
-            if re.fullmatch(r"v\d+\.\d+\.\d+-nightly\.\d+\.\d+", release["tag_name"])
-        ]
+        feed = response.read().decode()
+    nightlies = re.findall(
+        r"<id>tag:github\.com,2008:Repository/\d+/v"
+        r"(\d+\.\d+\.\d+-nightly\.\d+\.\d+)</id>",
+        feed,
+    )
     previous = os.environ.get("T3_UPDATE_FROM") or nightlies[
         nightlies.index(target) + 1
     ]
