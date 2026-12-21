@@ -124,7 +124,20 @@ jobs:
           # failed job must find the images the other jobs already pushed.
           tag="build-$GITHUB_RUN_ID-$ARCH"
           docker tag "$IMAGE_NAME:test" "$image:$tag"
-          docker push "$image:$tag"
+          # GHCR occasionally drops a blob mid-upload ("unknown blob"); retrying
+          # resumes from the already-uploaded layers.
+          pushed=false
+          for attempt in 1 2 3 4; do
+            if docker push "$image:$tag"; then
+              pushed=true
+              break
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              echo "push attempt $attempt failed; retrying" >&2
+              sleep $((attempt * 10))
+            fi
+          done
+          test "$pushed" = true
 
   publish:
     name: Publish ${{ matrix.image }} manifest
