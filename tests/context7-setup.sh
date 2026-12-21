@@ -122,30 +122,41 @@ fi
 # Debug output redacts headers. A local MCP child proves the launcher exports the
 # stored key to OpenCode, without sending fixture credentials to a remote service.
 verify_key_loading() {
-    local expected=$1
+    local expected=$1 port observed
     jq -n --arg output "$test_dir/key-observed" '{mcp: {servers: {
       context7: {type: "remote", url: "https://mcp.context7.com/mcp", disabled: true},
-      probe: {type: "local", command: ["sh", "-c", "printf '\''%s'\'' \"$CONTEXT7_API_KEY\" > \"$1\"", "probe", $output]}
+      probe: {type: "local", command: ["sh", "-c", "printf '\''%s'\'' \"$CONTEXT7_API_KEY\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"", "probe", $output]}
     }}}' > "$test_dir/probe.json"
+    # Stop any retained service from an earlier check with a different key, and
+    # give each probe its own port so an old listener cannot answer the poll.
+    opencode service stop >/dev/null 2>&1 || true
+    port=$(shuf -i 30000-60000 -n 1)
+    while (echo > "/dev/tcp/127.0.0.1/$port") >/dev/null 2>&1; do
+        port=$(shuf -i 30000-60000 -n 1)
+    done
     # V2 activates configuration plugins asynchronously. An immediate `mcp list`
     # can be empty; exercise a live server as T3 does and wait for activation.
+    # The probe publishes its result with rename so the poll never reads a
+    # partially written key file.
     OPENCODE_PASSWORD=fixture-server-password OPENCODE_CONFIG="$test_dir/probe.json" \
-        opencode serve --hostname 127.0.0.1 --port 4096 > "$test_dir/probe.log" 2>&1 &
+        opencode serve --hostname 127.0.0.1 --port "$port" > "$test_dir/probe.log" 2>&1 &
     server_pid=$!
     for ((attempt = 0; attempt < 150; attempt++)); do
         curl --silent --user opencode:fixture-server-password \
-            http://127.0.0.1:4096/api/mcp >/dev/null || true
+            "http://127.0.0.1:$port/api/mcp" >/dev/null || true
         [[ -f $test_dir/key-observed ]] && break
         sleep 0.2
     done
     stop_server
+    opencode service stop >/dev/null 2>&1 || true
     if [[ ! -f $test_dir/key-observed ]]; then
         echo "FAIL: MCP probe never observed CONTEXT7_API_KEY; probe log follows" >&2
         cat "$test_dir/probe.log" >&2 || true
         exit 1
     fi
-    if [[ $(cat "$test_dir/key-observed") != "$expected" ]]; then
-        echo "FAIL: MCP probe observed a different CONTEXT7_API_KEY than expected" >&2
+    observed=$(cat "$test_dir/key-observed")
+    if [[ $observed != "$expected" ]]; then
+        echo "FAIL: MCP probe observed '$observed' instead of '$expected'" >&2
         exit 1
     fi
     rm "$test_dir/key-observed"
