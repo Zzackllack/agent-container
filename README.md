@@ -30,6 +30,23 @@ Both ports bind to loopback by default. Next, [log in to your providers](docs/ge
 For nested Docker, follow the [Sysbox setup](docs/sysbox.md); the base stack
 starts without an internal Docker daemon.
 
+## Lightweight image variants
+
+The published full workspace image at `:latest` is unchanged. For smaller jobs
+the same repository also publishes neutral, reusable variants built from
+`Dockerfile.variants`:
+
+| Tag | Purpose | Approx. compressed / unpacked |
+| --- | --- | --- |
+| `agent-container:minimal` | Headless OpenCode runtime for one-shot, CI, automation, or sandboxed agent jobs | ~0.2 GB / ~0.5 GB |
+| `agent-container:minimal-dev` | Recommended headless coding/review worker: `minimal` plus Node 24/pnpm, Java/Maven, Go, and Python 3/pip | ~0.6 GB / ~1.45 GB |
+| `agent-container:dind-base` | Sysbox outer runner base with Docker Engine/CLI and Node 24 at `/opt/node/bin/node` | ~0.2 GB / ~0.7 GB |
+
+`minimal` and `minimal-dev` contain no Docker daemon/CLI, T3, Codex, or browser
+libraries. `dind-base` keeps the existing `workspace-entrypoint` Sysbox startup
+and drops to UID/GID 1000. See [published images](docs/images.md#lightweight-image-variants)
+for includes/excludes, build arguments, usage examples, and digest references.
+
 ## Documentation
 
 - [Getting started](docs/getting-started.md): pairing, shell access, provider login.

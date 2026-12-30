@@ -38,15 +38,29 @@ if [ ! -e /usr/sbin/policy-rc.d ]; then
     created_policy=true
 fi
 
-apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+case "${DOCKER_WITH_PLUGINS:-1}" in
+    0|1) with_plugins=${DOCKER_WITH_PLUGINS:-1} ;;
+    *) echo "DOCKER_WITH_PLUGINS must be 0 or 1." >&2; exit 1 ;;
+esac
+
+set -- \
     "docker-ce=$DOCKER_ENGINE_VERSION" \
     "docker-ce-cli=$DOCKER_ENGINE_VERSION" \
     "containerd.io=$CONTAINERD_VERSION" \
-    "docker-buildx-plugin=$BUILDX_VERSION" \
-    "docker-compose-plugin=$COMPOSE_VERSION" \
     util-linux
+if [ "$with_plugins" = 1 ]; then
+    set -- "$@" \
+        "docker-buildx-plugin=$BUILDX_VERSION" \
+        "docker-compose-plugin=$COMPOSE_VERSION"
+fi
 
-for package in docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin; do
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"
+
+set -- docker-ce docker-ce-cli containerd.io
+if [ "$with_plugins" = 1 ]; then
+    set -- "$@" docker-buildx-plugin docker-compose-plugin
+fi
+for package in "$@"; do
     dpkg-query -W -f='${Package} ${Version}\n' "$package"
 done

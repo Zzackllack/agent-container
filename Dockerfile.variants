@@ -1,0 +1,152 @@
+# syntax=docker/dockerfile:1
+#
+# Lightweight, neutral targets built from shared layers. The full workspace
+# image stays in Dockerfile; build these with:
+#   docker build -f Dockerfile.variants --target minimal .
+#   docker build -f Dockerfile.variants --target minimal-dev .
+#   docker build -f Dockerfile.variants --target dind-base .
+
+FROM debian:trixie-slim AS runtime-base
+
+# Shared minimal OS layer for the headless variants and the Sysbox runner base.
+# Keep the base free of agents, language toolchains, browser libraries, and
+# Docker; each final target adds only what it needs.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        bash \
+        ca-certificates \
+        coreutils \
+        curl \
+        git \
+        gzip \
+        passwd \
+        tar \
+        xz-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 --shell /bin/bash agent \
+    && install -d -o agent -g agent /workspace
+
+FROM runtime-base AS minimal
+
+ARG TARGETARCH
+
+# Extra utilities for one-shot agents and CI jobs. Everything is from the
+# signed Debian repository; no credentials or user configuration are baked in.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        findutils \
+        grep \
+        jq \
+        less \
+        mawk \
+        procps \
+        ripgrep \
+        sed \
+        unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY scripts/install-opencode.sh versions/opencode.env /tmp/opencode-install/
+RUN sh /tmp/opencode-install/install-opencode.sh "$TARGETARCH" \
+    && rm -rf /tmp/opencode-install /root/.local /root/.cache /root/.config
+
+ENV HOME=/home/agent \
+    OPENCODE_DISABLE_AUTOUPDATE=true
+
+USER agent
+WORKDIR /workspace
+CMD ["bash"]
+
+FROM minimal AS minimal-dev
+
+USER root
+# Tool installers may write caches/config into $HOME; keep that out of the
+# agent home and the final image, then restore HOME before handing off.
+ENV HOME=/tmp/build-home
+ARG TARGETARCH
+ARG WITH_NODE=1
+ARG WITH_JAVA=1
+ARG WITH_GO=1
+ARG WITH_PYTHON=1
+ARG WITH_RUST=0
+ARG WITH_BUILD_ESSENTIAL=0
+
+# APT-managed parts of the dev toolchain. Java is the headless JDK because
+# browser/X11 libraries are excluded; Python is Debian's 3.x package with pip
+# and venv so project-local installs work without sudo.
+RUN set -eu; \
+    packages=""; \
+    if [ "$WITH_JAVA" = 1 ]; then packages="$packages openjdk-25-jdk-headless"; fi; \
+    if [ "$WITH_PYTHON" = 1 ]; then packages="$packages python3 python3-pip python3-venv"; fi; \
+    if [ "$WITH_BUILD_ESSENTIAL" = 1 ]; then packages="$packages build-essential"; fi; \
+    if [ -n "$packages" ]; then \
+        apt-get update; \
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $packages; \
+        rm -rf /var/lib/apt/lists/*; \
+    fi; \
+    if [ "$WITH_JAVA" = 1 ]; then \
+        ln -s "$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" /opt/java; \
+    fi; \
+    mkdir -p /tmp/build-home
+
+COPY scripts/install-node.sh versions/node24.env /tmp/node-install/
+RUN if [ "$WITH_NODE" = 1 ]; then \
+        NODE_ENV_FILE=node24.env INSTALL_YARN=0 \
+            sh /tmp/node-install/install-node.sh "$TARGETARCH"; \
+    fi \
+    && rm -rf /tmp/node-install
+
+COPY scripts/install-maven.sh versions/maven.env /tmp/maven-install/
+RUN if [ "$WITH_JAVA" = 1 ]; then \
+        sh /tmp/maven-install/install-maven.sh; \
+    fi \
+    && rm -rf /tmp/maven-install
+
+COPY scripts/install-go.sh versions/go.env /tmp/go-install/
+RUN if [ "$WITH_GO" = 1 ]; then \
+        sh /tmp/go-install/install-go.sh "$TARGETARCH"; \
+    fi \
+    && rm -rf /tmp/go-install
+
+COPY scripts/install-rust.sh versions/rust.env /tmp/rust-install/
+RUN if [ "$WITH_RUST" = 1 ]; then \
+        sh /tmp/rust-install/install-rust.sh "$TARGETARCH"; \
+    fi \
+    && rm -rf /tmp/rust-install
+
+RUN rm -rf /tmp/build-home
+
+ENV HOME=/home/agent \
+    JAVA_HOME=/opt/java \
+    PATH=/opt/java/bin:/opt/maven/bin:/opt/node/bin:/usr/local/go/bin:/opt/cargo/bin:$PATH \
+    RUSTUP_HOME=/opt/rustup
+
+USER agent
+
+FROM runtime-base AS dind-base
+
+USER root
+ARG TARGETARCH
+
+# Engine and CLI only: no Buildx, Compose, or Docker socket are needed in the
+# base. The existing entrypoint still starts dockerd and drops to the agent user.
+COPY scripts/install-docker.sh versions/docker.env /tmp/docker-install/
+RUN DOCKER_WITH_PLUGINS=0 sh /tmp/docker-install/install-docker.sh "$TARGETARCH" \
+    && rm -rf /tmp/docker-install /var/lib/apt/lists/*
+
+COPY scripts/install-node.sh versions/node24.env /tmp/node-install/
+RUN NODE_ENV_FILE=node24.env INSTALL_PNPM=0 INSTALL_YARN=0 \
+        sh /tmp/node-install/install-node.sh "$TARGETARCH" \
+    && rm -rf /tmp/node-install
+
+COPY config/docker-daemon.json /etc/docker/daemon.json
+COPY --chmod=0755 scripts/workspace-entrypoint.sh /usr/local/bin/workspace-entrypoint
+
+ENV HOME=/home/agent \
+    WORKSPACE_DOCKER_ENABLED=false \
+    DOCKER_HOST=unix:///var/run/docker.sock \
+    PATH=/opt/node/bin:$PATH
+
+USER agent
+WORKDIR /workspace
+ENTRYPOINT ["workspace-entrypoint"]
+CMD ["bash"]

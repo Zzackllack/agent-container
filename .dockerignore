@@ -1,6 +1,7 @@
 # Only installation inputs belong in the build context, never local credentials.
 **
 !Dockerfile
+!Dockerfile.variants
 !scripts/
 !scripts/install-codex.sh
 !scripts/install-opencode.sh
@@ -31,6 +32,7 @@
 !versions/gh.env
 !versions/cloudflared.env
 !versions/node.env
+!versions/node24.env
 !versions/uv.env
 !versions/go.env
 !versions/rust.env
