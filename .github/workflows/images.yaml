@@ -8,6 +8,7 @@ on:
       - .dockerignore
       - compose*.yaml
       - Dockerfile
+      - Dockerfile.variants
       - dashboard/**
       - scripts/**
       - tests/**
@@ -20,6 +21,7 @@ on:
       - .dockerignore
       - compose*.yaml
       - Dockerfile
+      - Dockerfile.variants
       - dashboard/**
       - scripts/**
       - tests/**
@@ -36,21 +38,47 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ matrix.image }} / ${{ matrix.arch }}
+    name: ${{ matrix.product }} / ${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
-        image: [agent-container, agent-container-dashboard]
+        product: [workspace, minimal, minimal-dev, dind-base, dashboard]
         arch: [amd64, arm64]
         include:
+          - product: workspace
+            image: agent-container
+            dockerfile: Dockerfile
+            target: ""
+            suffix: ""
+            cache_key: agent-container
+          - product: minimal
+            image: agent-container
+            dockerfile: Dockerfile.variants
+            target: minimal
+            suffix: -minimal
+            cache_key: agent-container-minimal
+          - product: minimal-dev
+            image: agent-container
+            dockerfile: Dockerfile.variants
+            target: minimal-dev
+            suffix: -minimal-dev
+            cache_key: agent-container-minimal-dev
+          - product: dind-base
+            image: agent-container
+            dockerfile: Dockerfile.variants
+            target: dind-base
+            suffix: -dind-base
+            cache_key: agent-container-dind-base
+          - product: dashboard
+            image: agent-container-dashboard
+            dockerfile: dashboard/Dockerfile
+            target: ""
+            suffix: ""
+            cache_key: agent-container-dashboard
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-          - image: agent-container
-            dockerfile: Dockerfile
-          - image: agent-container-dashboard
-            dockerfile: dashboard/Dockerfile
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -74,6 +102,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
           platforms: linux/${{ matrix.arch }}
           load: true
           tags: ${{ matrix.image }}:test
@@ -84,10 +113,10 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.title=${{ matrix.image }}
-          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=${{ matrix.cache_key }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache_key }}-${{ matrix.arch }}
       - name: Verify workspace tools and lifecycle
-        if: matrix.image == 'agent-container'
+        if: matrix.product == 'workspace'
         run: |
           docker run --rm --init agent-container:test sh -ec \
             'sudo -n true; command -v apt-get; codex --version; opencode --version; t3 --version; gh --version; cloudflared --version; docker --version; docker compose version; docker buildx version; sudo dockerd --validate'
@@ -102,8 +131,32 @@ jobs:
           docker run --rm --init \
             --mount "type=bind,source=$PWD,target=/tests,readonly" \
             agent-container:test bash /tests/tests/context7-setup.sh
+      - name: Verify headless variants
+        if: matrix.product == 'minimal' || matrix.product == 'minimal-dev'
+        # Workers run these images with a read-only root filesystem and tmpfs
+        # home/tmp; exercise that layout while checking tools and absences.
+        run: |
+          docker run --rm --init --read-only \
+            --tmpfs /tmp:size=64m,mode=1777 \
+            --tmpfs /home/agent:size=64m,mode=1777 \
+            --mount "type=bind,source=$PWD,target=/tests,readonly" \
+            agent-container:test bash /tests/tests/image-variants.sh "${{ matrix.product }}"
+          # Also exercise the writable-layer image directly so baked home state
+          # cannot hide under the tmpfs mount above.
+          docker run --rm --init \
+            --mount "type=bind,source=$PWD,target=/tests,readonly" \
+            agent-container:test bash /tests/tests/image-variants.sh "${{ matrix.product }}" >/dev/null
+      - name: Verify dind-base
+        if: matrix.product == 'dind-base'
+        run: |
+          docker run --rm --init --user 0:0 \
+            --mount "type=bind,source=$PWD,target=/tests,readonly" \
+            agent-container:test bash /tests/tests/workspace-entrypoint.sh
+          docker run --rm --init --user 0:0 \
+            --mount "type=bind,source=$PWD,target=/tests,readonly" \
+            agent-container:test bash /tests/tests/image-variants.sh dind-base
       - name: Verify dashboard persistence
-        if: matrix.image == 'agent-container-dashboard'
+        if: matrix.product == 'dashboard'
         # This host-side test uses only Python's standard library and Docker.
         run: python3 tests/dashboard.py agent-container-dashboard:test
       - name: Sign in to GHCR
@@ -118,11 +171,12 @@ jobs:
         env:
           IMAGE_NAME: ${{ matrix.image }}
           ARCH: ${{ matrix.arch }}
+          SUFFIX: ${{ matrix.suffix }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME"
           # The attempt stays out of intermediate tags: rerunning only the
           # failed job must find the images the other jobs already pushed.
-          tag="build-$GITHUB_RUN_ID-$ARCH"
+          tag="build-$GITHUB_RUN_ID${SUFFIX}-$ARCH"
           docker tag "$IMAGE_NAME:test" "$image:$tag"
           # GHCR occasionally drops a blob mid-upload ("unknown blob"); retrying
           # resumes from the already-uploaded layers.
@@ -140,14 +194,29 @@ jobs:
           test "$pushed" = true
 
   publish:
-    name: Publish ${{ matrix.image }} manifest
+    name: Publish ${{ matrix.image }}:${{ matrix.tag }} manifest
     needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       matrix:
-        image: [agent-container, agent-container-dashboard]
+        include:
+          - image: agent-container
+            tag: latest
+            suffix: ""
+          - image: agent-container
+            tag: minimal
+            suffix: -minimal
+          - image: agent-container
+            tag: minimal-dev
+            suffix: -minimal-dev
+          - image: agent-container
+            tag: dind-base
+            suffix: -dind-base
+          - image: agent-container-dashboard
+            tag: latest
+            suffix: ""
     permissions:
       packages: write
     steps:
@@ -160,10 +229,40 @@ jobs:
       - name: Publish multi-platform tags
         env:
           IMAGE_NAME: ${{ matrix.image }}
+          TAG: ${{ matrix.tag }}
+          SUFFIX: ${{ matrix.suffix }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME"
-          tag="build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          build_tag="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}${SUFFIX}"
+          amd64="$image:build-${GITHUB_RUN_ID}${SUFFIX}-amd64"
+          arm64="$image:build-${GITHUB_RUN_ID}${SUFFIX}-arm64"
+          # Resolve each single-platform image to its Linux manifest digest.
+          # A local image may be wrapped in an index with attestations, so pick
+          # the linux/<arch> entry when one is listed and otherwise use the
+          # top-level manifest digest.
+          platform_digest() {
+            local ref=$1 arch=$2 digest
+            digest=$(docker buildx imagetools inspect "$ref" | awk -v platform="linux/$arch" '
+              /^[[:space:]]*Manifests:/ { section=1; next }
+              section && /^[[:space:]]*Name:/ { name=$2 }
+              section && /^[[:space:]]*Platform:/ {
+                if (index($2, platform) == 1) {
+                  print substr(name, index(name, "@") + 1)
+                  exit
+                }
+              }
+            ')
+            if [ -z "$digest" ]; then
+              digest=$(docker buildx imagetools inspect "$ref" |
+                awk '/^Digest:/ {print $2; exit}')
+            fi
+            printf '%s\n' "$digest"
+          }
+          amd64_digest=$(platform_digest "$amd64" amd64)
+          arm64_digest=$(platform_digest "$arm64" arm64)
+          test -n "$amd64_digest"
+          test -n "$arm64_digest"
           docker buildx imagetools create \
-            --tag "$image:$tag" --tag "$image:latest" \
-            "$image:build-$GITHUB_RUN_ID-amd64" "$image:build-$GITHUB_RUN_ID-arm64"
-          docker buildx imagetools inspect "$image:$tag"
+            --tag "$image:$TAG" --tag "$image:$build_tag" \
+            "$image@$amd64_digest" "$image@$arm64_digest"
+          docker buildx imagetools inspect "$image:$TAG"

@@ -2,7 +2,9 @@
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-. "$script_dir/node.env"
+# Lightweight variants can select another pinned release file in the same
+# directory; the full workspace image keeps the default node.env.
+. "$script_dir/${NODE_ENV_FILE:-node.env}"
 
 case "${1:-}" in
     amd64)
@@ -36,8 +38,17 @@ cp -R "$download_dir/node-v${NODE_VERSION}-linux-${architecture}/." /opt/node/
 
 # npm verifies the registry's own integrity hashes for these packages.
 export PATH="/opt/node/bin:$PATH"
-npm install --global --no-fund --no-audit "pnpm@$PNPM_VERSION" "yarn@$YARN_VERSION"
+if [ "${INSTALL_PNPM:-1}" = 1 ]; then
+    npm install --global --no-fund --no-audit "pnpm@$PNPM_VERSION"
+fi
+if [ "${INSTALL_YARN:-1}" = 1 ]; then
+    npm install --global --no-fund --no-audit "yarn@$YARN_VERSION"
+fi
 
 test "$(node --version)" = "v$NODE_VERSION"
-test "$(pnpm --version)" = "$PNPM_VERSION"
-test "$(yarn --version)" = "$YARN_VERSION"
+if [ "${INSTALL_PNPM:-1}" = 1 ]; then
+    test "$(pnpm --version)" = "$PNPM_VERSION"
+fi
+if [ "${INSTALL_YARN:-1}" = 1 ]; then
+    test "$(yarn --version)" = "$YARN_VERSION"
+fi

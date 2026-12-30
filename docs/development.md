@@ -107,6 +107,26 @@ For image, installer, or version changes, also run:
 ```sh
 docker build --check .
 docker build -t agent-container:check .
+docker build --check -f Dockerfile.variants --target minimal .
+docker build --check -f Dockerfile.variants --target minimal-dev .
+docker build --check -f Dockerfile.variants --target dind-base .
+docker build -f Dockerfile.variants --target minimal -t agent-container:minimal-check .
+docker build -f Dockerfile.variants --target minimal-dev -t agent-container:minimal-dev-check .
+docker build -f Dockerfile.variants --target dind-base -t agent-container:dind-base-check .
+docker run --rm --init --read-only \
+  --tmpfs /tmp:size=64m,mode=1777 --tmpfs /home/agent:size=64m,mode=1777 \
+  --mount "type=bind,source=$PWD,target=/tests,readonly" \
+  agent-container:minimal-check bash /tests/tests/image-variants.sh minimal
+docker run --rm --init --read-only \
+  --tmpfs /tmp:size=64m,mode=1777 --tmpfs /home/agent:size=64m,mode=1777 \
+  --mount "type=bind,source=$PWD,target=/tests,readonly" \
+  agent-container:minimal-dev-check bash /tests/tests/image-variants.sh minimal-dev
+docker run --rm --init --user 0:0 \
+  --mount "type=bind,source=$PWD,target=/tests,readonly" \
+  agent-container:dind-base-check bash /tests/tests/workspace-entrypoint.sh
+docker run --rm --init --user 0:0 \
+  --mount "type=bind,source=$PWD,target=/tests,readonly" \
+  agent-container:dind-base-check bash /tests/tests/image-variants.sh dind-base
 docker run --rm --init agent-container:check sh -ec \
   'codex --version; opencode --version; t3 --version; gh --version; docker --version; docker compose version; docker buildx version; sudo dockerd --validate'
 docker run --rm --init \

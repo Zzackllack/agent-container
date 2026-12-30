@@ -45,7 +45,10 @@ its own distribution on first use.
 
 ### Image size
 
-The default workspace image is about 4.0 GB. The heavy additions are the Rust
+The default full workspace image is about 4.0 GB. Smaller neutral headless
+variants (`minimal`, `minimal-dev`, and the Sysbox `dind-base`) are documented
+in [published images](images.md#lightweight-image-variants); the full `:latest`
+image is unchanged. The heavy additions are the Rust
 toolchain (~620 MB), Java with Maven (~420 MB), Go (~280 MB) and Node.js
 (~270 MB); the rest is Debian, Docker, and the agent CLIs. cloudflared adds
 about 40 MB. The three language toolchains are optional at build time:
